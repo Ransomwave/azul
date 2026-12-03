@@ -7,10 +7,13 @@ import { log } from "./util/log.js";
 import { SnapshotBuilder } from "./snapshot.js";
 import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
 import { generateGUID } from "./util/id.js";
+import { linkParentGuids } from "./util/parentGuids.js";
+import { confirmDestinationRoot } from "./util/serviceNames.js";
 import {
   classifyScriptFileName,
   isScriptFileName,
   replaceSelfRequires,
+  runContextProperties,
 } from "./util/scriptFile.js";
 import {
   applySourcemapProperties,
@@ -35,6 +38,7 @@ import type {
 
 interface PushOptions {
   source?: string;
+  additionalSources?: readonly string[];
   destination?: string;
   destructive?: boolean;
   usePlaceConfig?: boolean;
@@ -43,6 +47,16 @@ interface PushOptions {
   applySourcemapProperties?: boolean;
   useSourcemapAsSource?: boolean;
   sourcemapPath?: string;
+  /** Ask before pushing to a destination root that looks misspelled. */
+  warn?: boolean;
+}
+
+/** Splits a destination on dots or slashes, dropping empty segments. */
+export function parseDestination(input: string): string[] {
+  return input
+    .split(/[./\\]+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
 }
 
 export class PushCommand {
@@ -73,11 +87,19 @@ export class PushCommand {
   }
 
   public async run(): Promise<void> {
-    if (/^game[./\\]/i.test(this.options.destination ?? "")) {
-      log.warn(
-        "Do not use 'game.' in the destination; it is implied. Stripping it.",
-      );
-      this.options.destination = this.options.destination!.slice(5);
+    if (this.options.source && this.options.additionalSources?.length) {
+      let mapping: PushSnapshotMapping;
+      try {
+        mapping = await this.buildMultiFileMapping([
+          this.options.source,
+          ...this.options.additionalSources,
+        ]);
+      } catch (error) {
+        await this.ipc.close();
+        throw error;
+      }
+      await this.sendPushSnapshots([mapping]);
+      return;
     }
 
     if (this.options.rojoMode) {
@@ -91,7 +113,11 @@ export class PushCommand {
         destSegments,
         this.options.source,
       );
-      if (!instances) return;
+      if (!instances) {
+        await this.ipc.close();
+        throw new Error("Rojo compatibility push failed; nothing was pushed.");
+      }
+      linkParentGuids(instances);
 
       const snapshotMappings: PushSnapshotMapping[] = [
         {
@@ -122,10 +148,10 @@ export class PushCommand {
 
     const mappings = await this.collectMappings();
     if (!mappings || mappings.length === 0) {
-      log.error(
+      await this.ipc.close();
+      throw new Error(
         "No push mappings available. Provide '--source' / '--destination' or place config.",
       );
-      return;
     }
 
     log.info(`Building ${mappings.length} mapping(s) for push...`);
@@ -200,13 +226,112 @@ export class PushCommand {
     }
 
     if (snapshotMappings.length === 0) {
-      log.error("No push mappings could be prepared (missing source paths).");
-      return;
+      await this.ipc.close();
+      throw new Error(
+        "No push mappings could be prepared (missing source paths).",
+      );
     }
 
+    await this.sendPushSnapshots(snapshotMappings);
+  }
+
+  /**
+   * Build all selected files before sending one mapping, so destructive push
+   * clears the destination only once and a bad later source can't apply a partial push.
+   */
+  private async buildMultiFileMapping(
+    sources: readonly string[],
+  ): Promise<PushSnapshotMapping> {
+    const destination = this.parseDestination(this.options.destination ?? "");
+    if (destination.length === 0 || this.options.rojoMode) {
+      throw new Error(
+        "Multiple sources require --destination and native push mode.",
+      );
+    }
+
+    const selectedFiles = sources.map((source) => {
+      const candidate = this.expandSourceCandidates(source).find((file) =>
+        fs.existsSync(file),
+      );
+      if (!candidate) throw new Error(`Source path not found: ${source}`);
+      return {
+        source,
+        candidate,
+        realPath: fs.realpathSync(candidate),
+        isDirectory: fs.statSync(candidate).isDirectory(),
+      };
+    });
+
+    const isInside = (directory: string, file: string) => {
+      const relative = path.relative(directory, file);
+      return (
+        relative !== "" &&
+        relative !== ".." &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative)
+      );
+    };
+    // A selected folder, or a script's children folder, brings everything inside it.
+    for (const { source, candidate, isDirectory } of selectedFiles) {
+      const { childDir } = this.resolveScriptPair(candidate, isDirectory);
+      if (!childDir) continue;
+      const realChildDir = fs.realpathSync(childDir);
+      const overlap = selectedFiles.find(
+        (file) =>
+          isInside(childDir, file.candidate) ||
+          isInside(realChildDir, file.realPath),
+      );
+      if (overlap) {
+        throw new Error(
+          `Overlapping source paths: ${overlap.source} is already included by ${source}.`,
+        );
+      }
+    }
+
+    const instances: InstanceData[] = [];
+    const paths = new Set<string>();
+    const guids = new Set<string>();
+    for (const { source, candidate } of selectedFiles) {
+      const built = await this.buildMappingInstances(
+        candidate,
+        destination,
+        {},
+      );
+      if (!built?.length)
+        throw new Error(`Could not prepare source: ${source}`);
+      for (const instance of built) {
+        const key = JSON.stringify(instance.path);
+        if (paths.has(key)) {
+          throw new Error(
+            `Multiple sources map to the same Studio path: ${instance.path.join("/")}`,
+          );
+        }
+        if (guids.has(instance.guid)) {
+          throw new Error(
+            `Multiple sources map to the same Studio GUID: ${instance.guid}`,
+          );
+        }
+        paths.add(key);
+        guids.add(instance.guid);
+        instances.push(instance);
+      }
+    }
+    return {
+      destination,
+      destructive: Boolean(this.options.destructive),
+      instances,
+    };
+  }
+
+  private async sendPushSnapshots(
+    snapshotMappings: PushSnapshotMapping[],
+  ): Promise<void> {
     await new Promise<void>((resolve) => {
       const sendSnapshot = () => {
         log.info("Handshake complete. Sending push snapshot...");
+        for (const mapping of snapshotMappings) {
+          linkParentGuids(mapping.instances);
+        }
         this.ipc.send({ type: "pushSnapshot", mappings: snapshotMappings });
         setTimeout(async () => {
           await this.ipc.close();
@@ -540,9 +665,10 @@ export class PushCommand {
       return null;
     }
 
-    const { className, scriptName } = classifyScriptFileName(fileName, {
-      stripDisambiguationSuffix: true,
-    });
+    const { className, scriptName, runContext } = classifyScriptFileName(
+      fileName,
+      { stripDisambiguationSuffix: true },
+    );
 
     // The instance name is the last segment of the destination path, or the script's name if the path is empty.
     const instanceName = instancePath[instancePath.length - 1] ?? scriptName;
@@ -554,6 +680,7 @@ export class PushCommand {
     // Get the sourcemap node for this file, if it exists, so we can pull properties/attributes/tags from it
     const sourcemapIndex = this.getSourcemapIndexForPath(this.sourcemapPath);
     const node = findNodeForFilepath(sourceFile, sourcemapIndex);
+    const fileProperties = runContextProperties(runContext);
 
     return [
       {
@@ -562,7 +689,9 @@ export class PushCommand {
         name: instanceName,
         path: instancePath,
         source,
-        properties: node?.properties,
+        properties: fileProperties
+          ? { ...fileProperties, ...node?.properties }
+          : node?.properties,
         attributes: node?.attributes,
         tags: node?.tags,
       },
@@ -803,6 +932,13 @@ export class PushCommand {
       return null;
     }
 
+    for (const mapping of sanitizedMappings) {
+      mapping.destination = await confirmDestinationRoot(
+        mapping.destination,
+        Boolean(this.options.warn),
+      );
+    }
+
     return sanitizedMappings.map((m) => ({
       source: m.source,
       destination: m.destination,
@@ -822,10 +958,7 @@ export class PushCommand {
    * @returns
    */
   private parseDestination(input: string): string[] {
-    return input
-      .split(/[./\\]+/)
-      .map((segment) => segment.trim())
-      .filter(Boolean);
+    return parseDestination(input);
   }
 
   /**
@@ -909,8 +1042,7 @@ export class PushCommand {
 
     const resolved = path.resolve(scriptFile);
     return (
-      instances.find((instance) => instance.filePath === resolved)?.path ??
-      null
+      instances.find((instance) => instance.filePath === resolved)?.path ?? null
     );
   }
 

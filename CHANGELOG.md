@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.6.0]
+
+### Daemon
+
+- Change: Azul now requires Node.js 22.12 or newer.
+- New: Passing multiple files as the source in azul push (#88)
+  - Example: `azul push -s Foo.luau Bar.luau ./things/Baz.luau -d ReplicatedStorage`
+  - Supports nested files: if `Foo.luau` has a sibling `Foo/Child.luau`, it will appear as `Foo.Child` in Studio.
+- New: Rewrote CLI argument parsing with [Commander](https://github.com/tj/commander.js).
+  - Unknown or misspelled flags, and flags passed to the wrong command, are now errors instead of being silently ignored.
+  - Each command has its own help: `azul <command> --help`.
+- New: `azul push` catches misspelled destination services (#89)
+  - Wrong casing: `workspace` -> `Workspace`.
+  - Misspellings: `Wokrspace` asks if you meant `Workspace`.
+  - Unknown services ask for confirmation before pushing.
+  - `--no-warn` skips the checks entirely.
+- New: Tooling-friendly session information (e.g. project directory, place ID) is served by HTTP at `localhost:{your_port}`.
+- New: `.plugin.luau` suffix for implicitly creating Scripts with `RunContext = Plugin` (#93)
+  - Also works for Rojo Compatibility.
+- Fix: `azul push --rojo` no longer creates a duplicate Folder when a destination segment is a script (e.g. `-d ReplicatedFirst.MyScript.Vendor`).
+- Fix: `push` & `build` keep children under their pushed parent when a same-named instance of another class already exists (e.g. a Folder turned into a ModuleScript).
+
+### Plugin
+
+- Fix: Notification for pushing and building instead of silently working in the background.
+- Fix: Correct references to `SourceSans.json` with `SourceSansPro.json`. (#87)
+
 ## [2.5.0]
 
 This minor release notably adds package files, making it easier to distribute libraries as Azul projects, and pack on exit, which keeps a packed sourcemap of your place up to date every time you disconnect. Packed sourcemaps are also much friendlier to Git, and builds & pushes now handle same-named siblings correctly, which fixes instances going missing in places with lots of identically named parts.
