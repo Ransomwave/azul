@@ -114,6 +114,7 @@ export class RojoSnapshotBuilder {
   ): Promise<InstanceData[]> {
     // No project to read globIgnorePaths from, so the defaults stand alone
     this.prepareIgnoreMatchers({ name: "", tree: {} });
+    this.skipDestinationChain(destPath);
 
     for (const dir of options.skipDirs ?? []) {
       const rel = path.relative(this.cwd, dir).replace(/\\/g, "/");
@@ -149,6 +150,7 @@ export class RojoSnapshotBuilder {
   public async build(): Promise<InstanceData[]> {
     const project = await this.loadProjectFrom(this.projectFile);
     this.prepareIgnoreMatchers(project);
+    this.skipDestinationChain(this.destPrefix);
 
     const results: InstanceData[] = [];
     const projectDir = path.dirname(this.projectFile);
@@ -1151,6 +1153,17 @@ export class RojoSnapshotBuilder {
       log.debug(
         `Linked ${linked} Ref ${linked === 1 ? "property" : "properties"}`,
       );
+    }
+  }
+
+  /**
+   * Keeps the push destination and its ancestors out of the emitted Folders:
+   * Studio resolves that chain itself, and a segment may already exist as a
+   * non-Folder (e.g. a Script), which an emitted Folder would duplicate.
+   */
+  private skipDestinationChain(destPath: string[]): void {
+    for (let depth = 1; depth <= destPath.length; depth++) {
+      this.emittedFolders.add(destPath.slice(0, depth).join("/"));
     }
   }
 

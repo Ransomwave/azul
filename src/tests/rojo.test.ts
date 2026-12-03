@@ -511,6 +511,25 @@ test("RojoSnapshotBuilder pairs a script with its .model.json sibling regardless
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test("RojoSnapshotBuilder leaves the destination chain to Studio", async () => {
+  const tmp = makeTempDir();
+  const src = path.join(tmp, "src");
+  fs.mkdirSync(path.join(src, "lib"), { recursive: true });
+  fs.writeFileSync(path.join(src, "lib", "init.lua"), "return 1", "utf8");
+
+  const instances = await new RojoSnapshotBuilder({ cwd: tmp }).buildLoose(
+    src,
+    ["ReplicatedFirst", "Plugin", "Vendor"],
+  );
+
+  assert.deepStrictEqual(
+    instances.map((instance) => instance.path.join("/")),
+    ["ReplicatedFirst/Plugin/Vendor/lib"],
+  );
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 test("RojoSnapshotBuilder gives .plugin.luau scripts the Plugin RunContext", async () => {
   const tmp = makeTempDir();
   const src = path.join(tmp, "src");

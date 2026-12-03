@@ -19,6 +19,7 @@
 - New: Tooling-friendly session information (e.g. project directory, place ID) is served by HTTP at `localhost:{your_port}`.
 - New: `.plugin.luau` suffix for implicitly creating Scripts with `RunContext = Plugin` (#93)
   - Also works for Rojo Compatibility.
+- Fix: `azul push --rojo` no longer creates a duplicate Folder when a destination segment is a script (e.g. `-d ReplicatedFirst.MyScript.Vendor`).
 
 ### Plugin
 
