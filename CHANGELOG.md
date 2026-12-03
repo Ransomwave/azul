@@ -20,6 +20,7 @@
 - New: `.plugin.luau` suffix for implicitly creating Scripts with `RunContext = Plugin` (#93)
   - Also works for Rojo Compatibility.
 - Fix: `azul push --rojo` no longer creates a duplicate Folder when a destination segment is a script (e.g. `-d ReplicatedFirst.MyScript.Vendor`).
+- Fix: `push` & `build` keep children under their pushed parent when a same-named instance of another class already exists (e.g. a Folder turned into a ModuleScript).
 
 ### Plugin
 

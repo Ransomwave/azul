@@ -7,6 +7,7 @@ import { log } from "./util/log.js";
 import { SnapshotBuilder } from "./snapshot.js";
 import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
 import { generateGUID } from "./util/id.js";
+import { linkParentGuids } from "./util/parentGuids.js";
 import { confirmDestinationRoot } from "./util/serviceNames.js";
 import {
   classifyScriptFileName,
@@ -116,6 +117,7 @@ export class PushCommand {
         await this.ipc.close();
         throw new Error("Rojo compatibility push failed; nothing was pushed.");
       }
+      linkParentGuids(instances);
 
       const snapshotMappings: PushSnapshotMapping[] = [
         {
@@ -327,6 +329,9 @@ export class PushCommand {
     await new Promise<void>((resolve) => {
       const sendSnapshot = () => {
         log.info("Handshake complete. Sending push snapshot...");
+        for (const mapping of snapshotMappings) {
+          linkParentGuids(mapping.instances);
+        }
         this.ipc.send({ type: "pushSnapshot", mappings: snapshotMappings });
         setTimeout(async () => {
           await this.ipc.close();
