@@ -610,6 +610,39 @@ test("a folder of packages pushes each package into its own container", async ()
   }
 });
 
+test("multi-file push builds a selected folder of packages from its package files", async (t) => {
+  const tmp = makeTempDir();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const packagesFolder = path.join(tmp, "Packages");
+  writeSameGuidPackage(path.join(packagesFolder, "PkgA"));
+  const looseFile = path.join(tmp, "Loose.luau");
+  fs.writeFileSync(looseFile, "return 1", "utf8");
+
+  const cmd = new PushCommand({ destination: "ReplicatedStorage" });
+  const internal = cmd as unknown as {
+    ipc: { close(): Promise<void> };
+    buildMultiFileMapping(
+      sources: readonly string[],
+    ): Promise<PushSnapshotMapping>;
+  };
+  t.after(() => internal.ipc.close());
+
+  const result = await internal.buildMultiFileMapping([
+    packagesFolder,
+    looseFile,
+  ]);
+  assert.deepStrictEqual(summarize(result.instances), [
+    "ReplicatedStorage/Loose:ModuleScript",
+    "ReplicatedStorage/PkgA/Lib/Foo:ModuleScript",
+    "ReplicatedStorage/PkgA/Lib/Link:ObjectValue",
+    "ReplicatedStorage/PkgA/Lib:Folder",
+  ]);
+  const lib = result.instances.find(
+    (instance) => instance.path.join("/") === "ReplicatedStorage/PkgA/Lib",
+  )!;
+  assert.strictEqual(lib.guid, "PkgA:lib-guid");
+});
+
 test("a folder of packages is not pushed if one package is invalid", async () => {
   const folder = makeTempDir();
   writeSameGuidPackage(path.join(folder, "PkgA"));

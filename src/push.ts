@@ -202,20 +202,11 @@ export class PushCommand {
         continue;
       }
 
-      const packageDirs = findChildPackageDirs(candidatePath);
-      const instances =
-        packageDirs.length > 0
-          ? await this.buildPackageFolderInstances(
-              candidatePath,
-              packageDirs,
-              destSegments,
-              mapping,
-            )
-          : await this.buildMappingInstances(
-              candidatePath,
-              destSegments,
-              mapping,
-            );
+      const instances = await this.buildSourceInstances(
+        candidatePath,
+        destSegments,
+        mapping,
+      );
       if (!instances) continue;
 
       snapshotMappings.push({
@@ -292,11 +283,7 @@ export class PushCommand {
     const paths = new Set<string>();
     const guids = new Set<string>();
     for (const { source, candidate } of selectedFiles) {
-      const built = await this.buildMappingInstances(
-        candidate,
-        destination,
-        {},
-      );
+      const built = await this.buildSourceInstances(candidate, destination, {});
       if (!built?.length)
         throw new Error(`Could not prepare source: ${source}`);
       for (const instance of built) {
@@ -345,6 +332,28 @@ export class PushCommand {
 
       this.ipc.onHandshake(sendSnapshot);
     });
+  }
+
+  /**
+   * Builds the instances for one push source, sending a folder of packages
+   * through {@link buildPackageFolderInstances}.
+   * @returns null if the source can't be pushed.
+   */
+  private async buildSourceInstances(
+    candidatePath: string,
+    destSegments: string[],
+    mapping: { fromSourcemap?: string },
+  ): Promise<InstanceData[] | null> {
+    const packageDirs = findChildPackageDirs(candidatePath);
+    if (packageDirs.length > 0) {
+      return this.buildPackageFolderInstances(
+        candidatePath,
+        packageDirs,
+        destSegments,
+        mapping,
+      );
+    }
+    return this.buildMappingInstances(candidatePath, destSegments, mapping);
   }
 
   /**
