@@ -3,7 +3,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { log } from "../util/log.js";
 import {
+  classifyScriptFileName,
   isScriptClassName,
+  runContextProperties,
   stripScriptDisambiguationSuffix,
 } from "../util/scriptFile.js";
 import type { InstanceData } from "../ipc/messages.js";
@@ -199,6 +201,11 @@ export function buildInstancesFromSourcemap(
     if (isScript && node.filePaths && node.filePaths.length > 0) {
       const scriptPath = path.resolve(baseDir, node.filePaths[0]);
       instance.filePath = scriptPath;
+      const { runContext } = classifyScriptFileName(path.basename(scriptPath));
+      const fileProperties = runContextProperties(runContext);
+      if (fileProperties) {
+        instance.properties = { ...fileProperties, ...instance.properties };
+      }
       try {
         instance.source = fs.readFileSync(scriptPath, "utf8");
       } catch (error) {
