@@ -638,6 +638,15 @@ function AzulService.applySnapshotInstances(
 			claimedInstances[instance] = true
 			if type(item.guid) == "string" and item.guid ~= "" then resolvedInstancesByGuid[item.guid] = instance end
 
+			-- Files only encode the Plugin RunContext, so a record without one means the `.plugin` suffix was dropped
+			local recordHasRunContext = type(item.properties) == "table" and item.properties.RunContext ~= nil
+			if instance.ClassName == "Script" and not recordHasRunContext then
+				local matchedScript = instance :: Script
+				if matchedScript.RunContext == Enum.RunContext.Plugin then
+					matchedScript.RunContext = Enum.RunContext.Legacy
+				end
+			end
+
 			local propertiesForApply = item.properties
 			if instance:IsA("MeshPart") then propertiesForApply = stripMeshId(propertiesForApply) end
 
