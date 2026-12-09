@@ -12,6 +12,7 @@ import {
   isInitScriptFileName,
   isScriptFileName,
   normalizeLuaLikeFileName,
+  runContextProperties,
 } from "./util/scriptFile.js";
 import { log } from "./util/log.js";
 import { config, initializeConfig } from "./config.js";
@@ -25,6 +26,7 @@ import {
   StudioOutputFormatter,
   isStudioOutputMessage,
 } from "./studioOutput.js";
+import { getCurrentVersion } from "./util/versionUtils.js";
 
 // Window for coalescing sourcemap writes and empty-directory cleanup
 const COALESCE_DELAY_MS = 150;
@@ -49,11 +51,11 @@ export class SyncDaemon {
   private stopPromise: Promise<void> | null = null;
   // Per-place config (ServerStorage.Azul.Config) of the connected session
   private placeConfig: PushConfig | null = null;
+  private placeId: number | null = null;
   private readonly userDebugMode = config.debugMode;
   // Receives the next fullSnapshot instead of live sync while packing, or null if Studio disconnects first
   private packSnapshotHandler:
-    | ((message: FullSnapshotMessage | null) => void)
-    | null = null;
+    ((message: FullSnapshotMessage | null) => void) | null = null;
   private packOnExitPromise: Promise<void> | null = null;
 
   // Buffers a deletion briefly so a matching filesystem creation can become a
@@ -85,8 +87,16 @@ export class SyncDaemon {
 
     // HTTP server is used for WebSocket upgrade handling.
     this.httpServer = http.createServer((_, res) => {
-      res.writeHead(404);
-      res.end("Not found");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          name: "azul",
+          version: getCurrentVersion(),
+          projectDir: process.cwd(),
+          studioConnected: this.ipc.isConnected(),
+          placeId: this.placeId,
+        }),
+      );
     });
 
     this.ipc = new IPCServer(config.port, this.httpServer, {
@@ -110,6 +120,7 @@ export class SyncDaemon {
       if (!this.stopPromise) this.warnUnpacked();
       this.packSnapshotHandler?.(null);
       this.applyPlaceConfig(null);
+      this.placeId = null;
     });
 
     // Handle file & directory events from filesystem
@@ -202,6 +213,7 @@ export class SyncDaemon {
     log.info("Received full snapshot from Studio");
 
     // Stamp every later sourcemap write with the place, for 'azul open-studio'
+    this.placeId = placeId ?? null;
     this.sourcemapGenerator.setPlaceId(placeId);
 
     // Update tree
@@ -512,6 +524,7 @@ export class SyncDaemon {
         [...dirSegments, classified.scriptName],
         classified.className,
         source,
+        classified.runContext,
       );
       return;
     }
@@ -526,6 +539,8 @@ export class SyncDaemon {
         siblingSuffix = ".server.luau"; // -> Script
       } else if (normalized === "init.client.luau") {
         siblingSuffix = ".client.luau"; // -> LocalScript
+      } else if (normalized === "init.plugin.luau") {
+        siblingSuffix = ".plugin.luau"; // -> Script (RunContext Plugin)
       }
 
       const folderName = dirSegments[dirSegments.length - 1];
@@ -561,6 +576,7 @@ export class SyncDaemon {
       classified.scriptName,
       dirSegments,
       source,
+      runContextProperties(classified.runContext),
     );
   }
 
@@ -869,9 +885,15 @@ export class SyncDaemon {
     newSegments: string[],
     newClassName?: string,
     source?: string,
+    newRunContext?: string,
   ): void {
     const newName = newSegments[newSegments.length - 1];
     const node = this.tree.getNode(guid);
+
+    // Only script moves carry a class; folder moves keep the node's RunContext.
+    const isScriptMove = newClassName !== undefined;
+    const runContext = isScriptMove ? newRunContext : node?.runContext;
+    const runContextChanged = isScriptMove && node?.runContext !== runContext;
 
     // A renamed file's suffix can imply a class change (Foo.luau -> Foo.server.luau
     // means ModuleScript -> Script). Roblox can't change ClassName in place, so
@@ -889,6 +911,9 @@ export class SyncDaemon {
       newName,
       classChanged ? newClassName : undefined,
       classChanged ? source : undefined,
+      runContextChanged
+        ? runContextProperties(runContext ?? "Legacy")
+        : undefined,
     );
 
     // Resolve the destination parent from the NEW location. Without an explicit
@@ -908,6 +933,7 @@ export class SyncDaemon {
       path: newSegments,
       parentGuid: destinationParent?.guid,
       source: classChanged ? source : undefined,
+      runContext,
     });
 
     const moved = this.tree.getNode(guid);
@@ -1176,7 +1202,8 @@ export class SyncDaemon {
     // Live sync has already written every script, so reuse its file mappings
     const { sourcemap, packedCount } = buildPackedSourcemap(snapshot.data, {
       placeId: snapshot.placeId,
-      resolveScriptPath: (item) => this.fileWriter.getMapping(item.guid)?.filePath,
+      resolveScriptPath: (item) =>
+        this.fileWriter.getMapping(item.guid)?.filePath,
     });
     try {
       writePackedSourcemap(sourcemap, outputPath);

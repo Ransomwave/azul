@@ -10,7 +10,7 @@
           "name": "AzulCompanionPlugin",
           "className": "Script",
           "filePaths": [
-            "sync/ReplicatedFirst/AzulCompanionPlugin.server.luau"
+            "sync/ReplicatedFirst/AzulCompanionPlugin.plugin.luau"
           ],
           "properties": {
             "RunContext": {
@@ -964,7 +964,8 @@
   ],
   "_azul": {
     "packVersion": 2,
-    "packedAt": "2026-11-03T02:52:15.548Z",
-    "mode": "all"
+    "packedAt": "2026-12-03T02:53:50.882Z",
+    "mode": "all",
+    "placeId": 132762411481199
   }
 }
