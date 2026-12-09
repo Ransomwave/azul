@@ -895,9 +895,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			implicitHandshake()
 			self:infoPrint("Applying build snapshot from daemon")
 			self:notify("Applying build...")
+			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
+			setOutboundSuppressed(true)
 			-- Yield a frame so the notification renders before the apply blocks the thread
 			task.wait()
-			setOutboundSuppressed(true)
 
 			local ok, err = pcall(function()
 				if message.destructive == true then wipeBuildRoots(message.data or {}) end
@@ -926,9 +927,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			implicitHandshake()
 			self:infoPrint("Applying push snapshot from daemon")
 			self:notify("Pushing...")
+			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
+			setOutboundSuppressed(true)
 			-- Yield a frame so the notification renders before the apply blocks the thread
 			task.wait()
-			setOutboundSuppressed(true)
 
 			local ok, err = pcall(function()
 				for _, mapping in ipairs(message.mappings or {}) do
