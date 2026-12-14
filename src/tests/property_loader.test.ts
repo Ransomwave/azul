@@ -72,6 +72,46 @@ test("buildInstancesFromSourcemap reads file contents and applySourcemapProperti
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test("buildInstancesFromSourcemap infers RunContext from a .plugin file name", async (t) => {
+  const tmp = makeTempDir();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pluginFile = path.join(tmp, "Tool.plugin.luau");
+  const explicitFile = path.join(tmp, "Explicit.plugin.luau");
+  fs.writeFileSync(pluginFile, "return 1", "utf8");
+  fs.writeFileSync(explicitFile, "return 2", "utf8");
+
+  const sourcemap = {
+    name: "Game",
+    className: "DataModel",
+    children: [
+      {
+        name: "ServerStorage",
+        className: "ServerStorage",
+        children: [
+          { name: "Tool", className: "Script", filePaths: [pluginFile] },
+          {
+            name: "Explicit",
+            className: "Script",
+            properties: { RunContext: { Enum: "Server" } },
+            filePaths: [explicitFile],
+          },
+        ],
+      },
+    ],
+  };
+  const smPath = path.join(tmp, "sourcemap.json");
+  fs.writeFileSync(smPath, JSON.stringify(sourcemap), "utf8");
+
+  const instances = buildInstancesFromSourcemap(smPath)!;
+  const byName = (name: string) => instances.find((i) => i.name === name)!;
+  assert.deepStrictEqual(byName("Tool").properties, {
+    RunContext: { Enum: "Plugin" },
+  });
+  assert.deepStrictEqual(byName("Explicit").properties, {
+    RunContext: { Enum: "Server" },
+  });
+});
+
 test("applySourcemapProperties matches same-named sibling scripts by file path", async () => {
   const tmp = makeTempDir();
   const syncDir = path.join(tmp, "sync");

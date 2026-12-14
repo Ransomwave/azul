@@ -4,7 +4,7 @@ import { execSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-const UPSTREAM_REF = "6b0d828ea699f72065328fcc1f01875d71af5489";
+const UPSTREAM_REF = "3cc6d4b";
 const TARBALL = `https://codeload.github.com/rojo-rbx/rbx-dom/tar.gz/${UPSTREAM_REF}`;
 const DEST = path.join("plugin", "Vendor", "rbx_dom_lua");
 

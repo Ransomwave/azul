@@ -158,7 +158,11 @@ export class IPCServer {
       log.success("WebSocket server ready");
     });
 
-    this.wss.on("error", (error) => {
+    this.wss.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "EADDRINUSE") {
+        log.error(`${error.message}. Is another Azul process already running?`);
+        process.exit(1);
+      }
       log.error("WebSocket server error:", error);
     });
   }
@@ -315,6 +319,7 @@ export class IPCServer {
     name: string,
     parentPath: string[],
     source?: string,
+    properties?: Record<string, unknown>,
   ): boolean {
     return this.send({
       type: "createInstance",
@@ -322,6 +327,7 @@ export class IPCServer {
       name,
       parentPath,
       source,
+      properties,
     });
   }
 
@@ -346,6 +352,7 @@ export class IPCServer {
     name: string,
     className?: string,
     source?: string,
+    properties?: Record<string, unknown>,
   ): boolean {
     return this.send({
       type: "moveInstance",
@@ -354,6 +361,7 @@ export class IPCServer {
       name,
       className,
       source,
+      properties,
     });
   }
 

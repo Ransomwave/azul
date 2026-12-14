@@ -8,6 +8,7 @@ import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
 import { findDefaultProjectFile } from "./rojoProject.js";
 import type { InstanceData } from "./ipc/messages.js";
 import { replaceSelfRequires } from "./util/scriptFile.js";
+import { linkParentGuids } from "./util/parentGuids.js";
 import {
   applySourcemapProperties,
   buildInstancesFromSourcemap,
@@ -128,6 +129,8 @@ export class BuildCommand {
         }
       }
     }
+
+    linkParentGuids(instances);
 
     log.info(`Waiting for Studio to connect on port ${config.port}...`);
 

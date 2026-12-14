@@ -18,6 +18,7 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 local AzulService = require("./AzulService")
 local Enums = require("./Enums")
 local Logger = require("./Logger")
+local Serializer = require("./Serializer")
 local SettingsStore = require("./SettingsStore")
 local WebSocketClient = require("./WebSocketClient")
 
@@ -35,9 +36,7 @@ export type SyncSession = {
 	guidMap: { [string]: Instance },
 	usedGuids: { [string]: boolean },
 	lastHeartbeat: number,
-	applyingPatch: boolean,
-	lastPatchTime: { [string]: number },
-	recentPatches: { [string]: boolean },
+	patchedSources: { [string]: string },
 	lastInstanceUpdate: { [string]: { key: string, t: number } },
 	connections: { RBXScriptConnection },
 	suppressOutbound: boolean,
@@ -124,9 +123,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	self.guidMap = {}
 	self.usedGuids = {}
 	self.lastHeartbeat = 0
-	self.applyingPatch = false
-	self.lastPatchTime = {}
-	self.recentPatches = {}
+	self.patchedSources = {}
 	self.lastInstanceUpdate = {}
 	self.connections = {}
 	self.suppressOutbound = false
@@ -283,6 +280,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end)
 	end
 
+	--- Drops a Studio edit still waiting out its debounce, for a source from the daemon that is newer than it
+	local function discardPendingScriptChange(guid: string)
+		self.pendingScriptChanges[guid] = nil
+		self.pendingScriptChangeReady[guid] = nil
+		self.scriptChangeDebounceTokenByGuid[guid] = (self.scriptChangeDebounceTokenByGuid[guid] or 0) + 1
+	end
+
 	local function queueDeletion(guid: string)
 		if self.suppressOutbound or not self.syncEnabled then return end
 		if not guid or guid == "" then return end
@@ -332,28 +336,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if self.suppressOutbound or not shouldSync(changedScript) then return end
 
 		local guid = AzulService.getOrCreateGUID(changedScript, self.trackedInstances, self.guidMap, self.usedGuids)
+		local source = ScriptEditorService:GetEditorSource(changedScript)
 
-		if self.recentPatches[guid] then
-			self:debugPrint(
-				"Ignoring change (was just patched from daemon):",
-				`{changedScript.Parent}.{changedScript.Name}`
-			)
-			self.recentPatches[guid] = nil
+		-- A patch echoes through several signals; any of them still showing the patched source is that echo
+		if self.patchedSources[guid] == source then
+			self:debugPrint("Ignoring change (matches daemon patch):", `{changedScript.Parent}.{changedScript.Name}`)
 			return
 		end
-
-		if self.applyingPatch then return end
-
-		local lastPatch = self.lastPatchTime[guid] or 0
-		local now = tick()
-		if now - lastPatch < 1 then
-			self:debugPrint("Ignoring change (too soon after patch):", `{changedScript.Parent}.{changedScript.Name}`)
-			return
-		end
+		self.patchedSources[guid] = nil
 
 		local path = AzulService.getInstancePath(changedScript)
 		if not path then return end
-		local source = ScriptEditorService:GetEditorSource(changedScript)
 
 		queueScriptChange({
 			guid = guid,
@@ -461,6 +454,14 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end)
 			table.insert(self.connections, sourceConnection)
 		end
+
+		if instance.ClassName == "Script" then
+			local runContextConnection = (instance :: Script):GetPropertyChangedSignal("RunContext"):Connect(function()
+				if not shouldIncludeInSnapshot(instance) then return end
+				sendInstanceUpdateDedup(instance)
+			end)
+			table.insert(self.connections, runContextConnection)
+		end
 	end
 
 	local function onInstanceAdded(instance: Instance)
@@ -469,6 +470,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		local data = AzulService.instanceToData(instance, self.trackedInstances, self.guidMap, self.usedGuids)
 		if not data then return end
+		-- A reparent through nil fires Removing then Added in one batch; the re-add cancels the queued delete
+		self.pendingDeletes[data.guid] = nil
 		sendInstanceUpdateDedup(instance)
 		attachListeners(instance)
 	end
@@ -672,24 +675,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:debugPrint("Patch requested for GUID:", message.guid)
 			local instance = self.guidMap[message.guid]
 			if instance and AzulService.isScript(instance) then
-				setOutboundSuppressed(true)
-				self.recentPatches[message.guid] = true
-				self.lastPatchTime[message.guid] = tick()
-
-				self.applyingPatch = true
+				discardPendingScriptChange(message.guid)
+				self.patchedSources[message.guid] = message.source
 				AzulService.setScriptSource(instance :: Script, message.source)
-
-				task.delay(0.2, function()
-					self.applyingPatch = false
-					setOutboundSuppressed(false)
-				end)
-
 				self:infoPrint("Updated script:", `{instance.Parent}.{instance.Name}`)
-
-				task.delay(0.2, function()
-					task.wait(0.2)
-					self.recentPatches[message.guid] = nil
-				end)
 			else
 				warn("[Azul]: Cannot apply patch - instance not found for GUID:", message.guid)
 				local count = 0
@@ -737,6 +726,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					end
 				end
 
+				Serializer.applySerializedProperties(instance, message.properties)
 				attachListeners(instance)
 				return instance
 			end)
@@ -844,8 +834,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					end
 					instance = migrated
 					if AzulService.isScript(instance) and message.source ~= nil then
+						discardPendingScriptChange(message.guid)
+						self.patchedSources[message.guid] = message.source
 						AzulService.setScriptSource(instance :: Script, message.source)
 					end
+					Serializer.applySerializedProperties(instance, message.properties)
 					attachListeners(instance)
 					return instance
 				end
@@ -854,6 +847,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				-- (scripts AND non-script instances) moves with it, keeping GUIDs.
 				instance.Parent = parent
 				instance.Name = targetName
+				-- The file was edited along with the rename; apply it before the move is echoed back
+				if AzulService.isScript(instance) and message.source ~= nil then
+					discardPendingScriptChange(message.guid)
+					self.patchedSources[message.guid] = message.source
+					AzulService.setScriptSource(instance :: Script, message.source)
+				end
+				Serializer.applySerializedProperties(instance, message.properties)
 				return instance
 			end)
 
@@ -882,7 +882,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		elseif message.type == "buildSnapshot" then
 			implicitHandshake()
 			self:infoPrint("Applying build snapshot from daemon")
+			self:notify("Applying build...")
+			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
 			setOutboundSuppressed(true)
+			-- Yield a frame so the notification renders before the apply blocks the thread
+			task.wait()
 
 			local ok, err = pcall(function()
 				if message.destructive == true then wipeBuildRoots(message.data or {}) end
@@ -910,7 +914,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		elseif message.type == "pushSnapshot" then
 			implicitHandshake()
 			self:infoPrint("Applying push snapshot from daemon")
+			self:notify("Pushing...")
+			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
 			setOutboundSuppressed(true)
+			-- Yield a frame so the notification renders before the apply blocks the thread
+			task.wait()
 
 			local ok, err = pcall(function()
 				for _, mapping in ipairs(message.mappings or {}) do
@@ -1244,6 +1252,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		table.clear(self.pendingScriptChangeReady)
 		table.clear(self.scriptChangeDebounceTokenByGuid)
 		table.clear(self.pendingDeletes)
+		table.clear(self.patchedSources)
 
 		self.batchingEnabled = false
 		self.batchFlushToken += 1

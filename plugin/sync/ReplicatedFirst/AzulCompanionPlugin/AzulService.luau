@@ -1,6 +1,6 @@
 --!strict
 local AzulService = {}
-AzulService.VERSION = "2.5.0"
+AzulService.VERSION = "2.6.0"
 
 -- Services
 local ScriptEditorService = game:GetService("ScriptEditorService")
@@ -30,6 +30,18 @@ end
 
 function AzulService.isScriptClass(className)
 	return className == "Script" or className == "LocalScript" or className == "ModuleScript"
+end
+
+--[=[
+	Returns "Plugin" for a Script whose RunContext is Plugin, which the daemon syncs as a `.plugin.luau` file
+	@param instance Instance - The instance to check
+	@return string? - "Plugin", or nil for any other instance or RunContext
+]=]
+function AzulService.getSyncedRunContext(instance: Instance): string?
+	if instance.ClassName == "Script" and (instance :: Script).RunContext == Enum.RunContext.Plugin then
+		return "Plugin"
+	end
+	return nil
 end
 
 --[=[
@@ -195,6 +207,7 @@ function AzulService.instanceToData(
 		name = instance.Name,
 		path = path,
 		parentGuid = parentGuid,
+		runContext = AzulService.getSyncedRunContext(instance),
 	}
 
 	if AzulService.isScript(instance) then data.source = ScriptEditorService:GetEditorSource(instance) end
@@ -258,6 +271,8 @@ function AzulService.instanceToDataDedup(
 		.. (data.name :: string)
 		.. "|"
 		.. parentKey
+		.. "|"
+		.. ((data.runContext :: string?) or "")
 	local now = tick()
 	local last = lastInstanceUpdate[guid]
 	if last and last.key == key and now - last.t < 0.05 then
@@ -622,6 +637,15 @@ function AzulService.applySnapshotInstances(
 
 			claimedInstances[instance] = true
 			if type(item.guid) == "string" and item.guid ~= "" then resolvedInstancesByGuid[item.guid] = instance end
+
+			-- Files only encode the Plugin RunContext, so a record without one means the `.plugin` suffix was dropped
+			local recordHasRunContext = type(item.properties) == "table" and item.properties.RunContext ~= nil
+			if instance.ClassName == "Script" and not recordHasRunContext then
+				local matchedScript = instance :: Script
+				if matchedScript.RunContext == Enum.RunContext.Plugin then
+					matchedScript.RunContext = Enum.RunContext.Legacy
+				end
+			end
 
 			local propertiesForApply = item.properties
 			if instance:IsA("MeshPart") then propertiesForApply = stripMeshId(propertiesForApply) end

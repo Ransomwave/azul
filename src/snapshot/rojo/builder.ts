@@ -7,6 +7,7 @@ import {
   isInstanceJsonName,
   isScriptFileName,
   replaceSelfRequires,
+  runContextProperties,
   ScriptClassName,
 } from "../../util/scriptFile.js";
 import type { InstanceData } from "../../ipc/messages.js";
@@ -113,6 +114,7 @@ export class RojoSnapshotBuilder {
   ): Promise<InstanceData[]> {
     // No project to read globIgnorePaths from, so the defaults stand alone
     this.prepareIgnoreMatchers({ name: "", tree: {} });
+    this.skipDestinationChain(destPath);
 
     for (const dir of options.skipDirs ?? []) {
       const rel = path.relative(this.cwd, dir).replace(/\\/g, "/");
@@ -148,6 +150,7 @@ export class RojoSnapshotBuilder {
   public async build(): Promise<InstanceData[]> {
     const project = await this.loadProjectFrom(this.projectFile);
     this.prepareIgnoreMatchers(project);
+    this.skipDestinationChain(this.destPrefix);
 
     const results: InstanceData[] = [];
     const projectDir = path.dirname(this.projectFile);
@@ -203,7 +206,7 @@ export class RojoSnapshotBuilder {
           );
         }
 
-        const { className, scriptName } = classifyScriptFileName(
+        const { className, scriptName, runContext } = classifyScriptFileName(
           path.basename(absRoot),
         );
         const source = await fs.readFile(absRoot, "utf-8");
@@ -224,6 +227,7 @@ export class RojoSnapshotBuilder {
           name: destPath[destPath.length - 1],
           path: destPath,
           source,
+          properties: runContextProperties(runContext),
         });
       } else {
         await this.walkDirectory(
@@ -424,7 +428,7 @@ export class RojoSnapshotBuilder {
           });
           return;
         } else if (isScriptFileName(fileName)) {
-          const { className } = classifyScriptFileName(fileName);
+          const { className, runContext } = classifyScriptFileName(fileName);
           const source = await fs.readFile(absPath, "utf-8");
           this.moduleContainers.add(currentPath.join("/"));
           results.push({
@@ -433,6 +437,7 @@ export class RojoSnapshotBuilder {
             name,
             path: [...currentPath],
             source,
+            properties: runContextProperties(runContext),
           });
           return;
         } else {
@@ -670,6 +675,7 @@ export class RojoSnapshotBuilder {
             classifyScriptFileName(initScript.fileName).className;
           rootInstance.className = scriptClass;
           rootInstance.source = initScript.source;
+          this.applyFileRunContext(rootInstance, initScript.fileName);
         }
 
         results.push(...modelInstances);
@@ -690,6 +696,7 @@ export class RojoSnapshotBuilder {
         path: [...pathSegments],
         source: initScript.source,
       };
+      this.applyFileRunContext(instance, initScript.fileName);
       this.applyNodeOverrides(node, instance);
       results.push(instance);
     }
@@ -785,6 +792,7 @@ export class RojoSnapshotBuilder {
             );
             rootInstance.className = scriptClass;
             rootInstance.source = source;
+            this.applyFileRunContext(rootInstance, initEntry.name);
           }
           results.push(...modelInstances);
         }
@@ -794,17 +802,20 @@ export class RojoSnapshotBuilder {
       if (!this.moduleContainers.has(key)) {
         this.moduleContainers.add(key);
         this.ensureFolder(destPath.slice(0, -1), results);
-        const scriptClass = classifyScriptFileName(initEntry.name).className;
+        const { className, runContext } = classifyScriptFileName(
+          initEntry.name,
+        );
         const source = await fs.readFile(
           path.join(dirPath, initEntry.name),
           "utf-8",
         );
         results.push({
           guid: this.makeGuid(),
-          className: scriptClass,
+          className,
           name: destPath[destPath.length - 1] ?? path.basename(dirPath),
           path: [...destPath],
           source,
+          properties: runContextProperties(runContext),
         });
       }
     } else {
@@ -876,6 +887,7 @@ export class RojoSnapshotBuilder {
             );
             rootInstance.className = scriptClass;
             rootInstance.source = source;
+            this.applyFileRunContext(rootInstance, companionScript.name);
           }
           results.push(...modelInstances);
         }
@@ -933,7 +945,9 @@ export class RojoSnapshotBuilder {
         if (definedChildren.has(baseName)) {
           continue;
         }
-        const { className, scriptName } = classifyScriptFileName(entry.name);
+        const { className, scriptName, runContext } = classifyScriptFileName(
+          entry.name,
+        );
         if (definedChildren.has(scriptName)) {
           continue;
         }
@@ -959,8 +973,22 @@ export class RojoSnapshotBuilder {
           name: scriptName,
           path: [...destPath, scriptName],
           source,
+          properties: runContextProperties(runContext),
         });
       }
+    }
+  }
+
+  /**
+   * Adds the RunContext a script file's suffix implies (`.plugin.luau`).
+   * Properties already on the instance (from a model or meta file) win.
+   */
+  private applyFileRunContext(instance: InstanceData, fileName: string): void {
+    const fileProperties = runContextProperties(
+      classifyScriptFileName(fileName).runContext,
+    );
+    if (fileProperties) {
+      instance.properties = { ...fileProperties, ...instance.properties };
     }
   }
 
@@ -1129,6 +1157,17 @@ export class RojoSnapshotBuilder {
   }
 
   /**
+   * Keeps the push destination and its ancestors out of the emitted Folders:
+   * Studio resolves that chain itself, and a segment may already exist as a
+   * non-Folder (e.g. a Script), which an emitted Folder would duplicate.
+   */
+  private skipDestinationChain(destPath: string[]): void {
+    for (let depth = 1; depth <= destPath.length; depth++) {
+      this.emittedFolders.add(destPath.slice(0, depth).join("/"));
+    }
+  }
+
+  /**
    * Ensure a Folder chain exists for the given path.
    */
   private ensureFolder(pathSegments: string[], results: InstanceData[]): void {
@@ -1171,7 +1210,13 @@ export class RojoSnapshotBuilder {
    * Returns a list of potential init script filenames.
    */
   private getInitCandidates(): string[] {
-    const bases = ["init", "init.server", "init.client", "init.module"];
+    const bases = [
+      "init",
+      "init.server",
+      "init.client",
+      "init.plugin",
+      "init.module",
+    ];
 
     const variants: string[] = [];
     for (const base of bases) {
