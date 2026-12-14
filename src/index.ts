@@ -674,6 +674,15 @@ export class SyncDaemon {
       const oldFilePath = this.fileWriter.getMapping(guid)?.filePath;
       if (oldFilePath && fs.existsSync(oldFilePath)) continue;
 
+      // The file can be moved again or deleted before it is read; its own events handle that
+      let source: string;
+      try {
+        source = fs.readFileSync(scriptFile, "utf-8");
+      } catch (error) {
+        log.debug(`Could not read moved script ${scriptFile}:`, error);
+        continue;
+      }
+
       // The old file's unlink is still to come unless it was already buffered
       const unlinkBuffered = [...this.pendingInstanceDeletes.values()].some(
         (entry) => entry.guid === guid,
@@ -690,7 +699,7 @@ export class SyncDaemon {
         node.path,
         dirSegments.slice(0, depth),
         classified.className,
-        fs.readFileSync(scriptFile, "utf-8"),
+        source,
         classified.runContext,
       );
     }
