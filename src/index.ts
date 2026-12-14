@@ -67,6 +67,7 @@ export class SyncDaemon {
     string,
     { guid: string; oldSegments: string[]; timer: NodeJS.Timeout }
   >();
+  private untrackedDirDeleteTimers = new Set<NodeJS.Timeout>();
   private guidToInode = new Map<string, string>();
   private readonly moveWindowMs = Math.max(500, config.fileWatchDebounce * 5);
 
@@ -507,6 +508,9 @@ export class SyncDaemon {
     const dirSegments = segments.slice(0, -1);
     const fileName = segments[segments.length - 1];
 
+    this.applyPendingAncestorScriptMoves(dirSegments);
+    if (this.fileWriter.getGuidByPath(filePath)) return;
+
     // A file creation may actually be the destination of a script rename/move.
     // The inode is preserved across a rename, so if this new file's inode
     // matches a buffered delete, move the existing instance instead of
@@ -645,6 +649,63 @@ export class SyncDaemon {
    * `Foo.server.luau` + `Foo/`). Such directories must not map to Folder instances.
    */
   private isScriptChildContainer(dirPath: string): boolean {
+    return this.findSiblingScriptFile(dirPath) !== undefined;
+  }
+
+  /**
+   * When a script and its children folder are moved as two separate renames, the
+   * folder's contents can be seen before the script file. Moving a child first
+   * would target a parent Studio hasn't renamed yet, so it would create a Folder
+   * there. Any ancestor script whose file was moved but not yet processed is moved
+   * first, recognised by its recorded inode since its unlink may not have arrived yet.
+   */
+  private applyPendingAncestorScriptMoves(dirSegments: string[]): void {
+    const baseDir = this.fileWriter.getBaseDir();
+    for (let depth = 1; depth <= dirSegments.length; depth++) {
+      const containerDir = path.join(baseDir, ...dirSegments.slice(0, depth));
+      const scriptFile = this.findSiblingScriptFile(containerDir);
+      if (!scriptFile || this.fileWriter.getGuidByPath(scriptFile)) continue;
+
+      const guid = this.findGuidByInode(this.statInode(scriptFile));
+      const node = guid ? this.tree.getNode(guid) : undefined;
+      if (!guid || !node || !this.isScriptClass(node.className)) continue;
+
+      // The same inode at both paths is a hard link, not a move
+      const oldFilePath = this.fileWriter.getMapping(guid)?.filePath;
+      if (oldFilePath && fs.existsSync(oldFilePath)) continue;
+
+      // The old file's unlink is still to come unless it was already buffered
+      const unlinkBuffered = [...this.pendingInstanceDeletes.values()].some(
+        (entry) => entry.guid === guid,
+      );
+      if (oldFilePath && !unlinkBuffered) {
+        this.fileWatcher.suppressNextEvent(oldFilePath, "unlink");
+      }
+
+      const classified = classifyScriptFileName(path.basename(scriptFile), {
+        stripDisambiguationSuffix: true,
+      });
+      this.performInstanceMove(
+        guid,
+        node.path,
+        dirSegments.slice(0, depth),
+        classified.className,
+        fs.readFileSync(scriptFile, "utf-8"),
+        classified.runContext,
+      );
+    }
+  }
+
+  private findGuidByInode(inode: string | null): string | undefined {
+    if (!inode) return undefined;
+    for (const [guid, recordedInode] of this.guidToInode) {
+      if (recordedInode === inode) return guid;
+    }
+    return undefined;
+  }
+
+  /** The script file that a directory is the children container of, if any. */
+  private findSiblingScriptFile(dirPath: string): string | undefined {
     const parentDir = path.dirname(dirPath);
     const folderName = path.basename(dirPath);
 
@@ -652,20 +713,17 @@ export class SyncDaemon {
     try {
       entries = fs.readdirSync(parentDir, { withFileTypes: true });
     } catch {
-      return false;
+      return undefined;
     }
 
-    for (const entry of entries) {
-      if (!entry.isFile() || !isScriptFileName(entry.name)) continue;
-      const classified = classifyScriptFileName(entry.name, {
-        stripDisambiguationSuffix: true,
-      });
-      if (classified.scriptName === folderName) {
-        return true;
-      }
-    }
-
-    return false;
+    const scriptEntry = entries.find(
+      (entry) =>
+        entry.isFile() &&
+        isScriptFileName(entry.name) &&
+        classifyScriptFileName(entry.name, { stripDisambiguationSuffix: true })
+          .scriptName === folderName,
+    );
+    return scriptEntry ? path.join(parentDir, scriptEntry.name) : undefined;
   }
 
   /**
@@ -679,6 +737,8 @@ export class SyncDaemon {
 
     const parentPath = segments.slice(0, -1);
     const folderName = segments[segments.length - 1];
+
+    this.applyPendingAncestorScriptMoves(parentPath);
 
     // A directory alongside a same-named script is that script's children
     // container, not a Folder instance. Creating a Folder here would spawn a
@@ -728,14 +788,25 @@ export class SyncDaemon {
       return;
     }
 
-    const node = this.findTrackedFolderNode(segments);
-    if (!node) {
-      // Untracked folder (created and removed purely on disk): nothing in Studio
-      // to lose, delete immediately.
+    // Directory events are resolved through the tree, never by path: by the time
+    // an unlinkDir is processed, its script file may already be gone or moved, so
+    // the path can name a different instance than the one this directory held.
+    const node = this.findTrackedNode(segments);
+    if (node && this.isScriptClass(node.className)) {
       log.debug(
-        `Deleted directory: ${path.relative(this.fileWriter.getBaseDir(), dirPath)} (external)`,
+        `Directory '${segments[segments.length - 1]}' belonged to script ${node.guid}; its file events decide what happens to it`,
       );
-      this.ipc.deleteInstance(undefined, segments);
+      return;
+    }
+
+    if (!node) {
+      // A folder created on disk is only tracked once Studio echoes it back, so
+      // look it up again after the move window instead of deleting by path now.
+      const timer = setTimeout(() => {
+        this.untrackedDirDeleteTimers.delete(timer);
+        this.flushUntrackedDirDelete(dirPath, segments);
+      }, this.moveWindowMs);
+      this.untrackedDirDeleteTimers.add(timer);
       return;
     }
 
@@ -767,30 +838,28 @@ export class SyncDaemon {
     });
   }
 
-  /** Find a tracked non-script folder node at the given path, if any. */
-  private findTrackedFolderNode(segments: string[]): TreeNode | undefined {
-    for (const node of this.tree.getAllNodes().values()) {
-      if (
-        node.className === "DataModel" ||
-        this.isScriptClass(node.className)
-      ) {
-        continue;
-      }
-      if (
-        node.path.length === segments.length &&
-        node.path.every((s, i) => s === segments[i])
-      ) {
-        return node;
-      }
+  /** Delete a folder that was untracked when its directory went away, if it is tracked and still gone now. */
+  private flushUntrackedDirDelete(dirPath: string, segments: string[]): void {
+    if (fs.existsSync(dirPath)) return;
+
+    const node = this.findTrackedNode(segments);
+    if (!node || this.isScriptClass(node.className)) {
+      log.debug(
+        `Deleted directory: ${segments.join("/")} (external, no tracked instance)`,
+      );
+      return;
     }
-    return undefined;
+
+    log.debug(`Deleted directory: ${segments.join("/")} (external)`);
+    if (this.ipc.deleteInstance(node.guid)) {
+      this.handleDeleted({ guid: node.guid });
+    }
   }
 
   /**
    * Find any tracked node at the given path, including scripts. A script's own
    * nested descendants (Azul's nested-scripts convention) have that script as
-   * their Roblox parent, so resolving a move's destination parent needs this,
-   * not findTrackedFolderNode.
+   * their Roblox parent, so resolving a move's destination parent needs scripts too.
    */
   private findTrackedNode(segments: string[]): TreeNode | undefined {
     for (const node of this.tree.getAllNodes().values()) {
@@ -903,6 +972,14 @@ export class SyncDaemon {
       newClassName && node && node.className !== newClassName,
     );
 
+    // The file can be edited in the same poll window as its rename (a script
+    // that moves a file and then rewrites it). The move must carry that content:
+    // Studio echoes the moved instance back, and an echo with the old source
+    // would overwrite the newer file on disk.
+    const sourceChanged =
+      isScriptMove && source !== undefined && source !== node?.source;
+    const sourceToSend = classChanged || sourceChanged ? source : undefined;
+
     // Move (and, if needed, convert) the existing instance in Studio,
     // preserving its GUID and every descendant (scripts and non-scripts alike).
     this.ipc.moveInstance(
@@ -910,7 +987,7 @@ export class SyncDaemon {
       newSegments.slice(0, -1),
       newName,
       classChanged ? newClassName : undefined,
-      classChanged ? source : undefined,
+      sourceToSend,
       runContextChanged
         ? runContextProperties(runContext ?? "Legacy")
         : undefined,
@@ -932,7 +1009,7 @@ export class SyncDaemon {
       name: newName,
       path: newSegments,
       parentGuid: destinationParent?.guid,
-      source: classChanged ? source : undefined,
+      source: sourceToSend,
       runContext,
     });
 
@@ -1021,9 +1098,13 @@ export class SyncDaemon {
     const oldFolderPath = this.fileWriter.getDirPathForSegments(oldSegments);
     const newFolderPath = this.fileWriter.getDirPathForSegments(newSegments);
 
-    if (oldFolderPath === newFolderPath || !fs.existsSync(oldFolderPath)) {
-      return;
-    }
+    if (oldFolderPath === newFolderPath) return;
+
+    // Moving a script and its folder on disk as two separate renames can move the
+    // folder first; its children still need remapping to the new location then.
+    const folderAlreadyMoved =
+      !fs.existsSync(oldFolderPath) && fs.existsSync(newFolderPath);
+    if (!folderAlreadyMoved && !fs.existsSync(oldFolderPath)) return;
 
     // Snapshot descendants' current file paths before anything moves.
     // FileWriter's mapping table is independent of tree.path (already updated
@@ -1038,18 +1119,20 @@ export class SyncDaemon {
       );
     }
 
-    this.fileWatcher.suppressNextEvent(oldFolderPath, "unlinkDir");
-    this.fileWatcher.suppressNextEvent(newFolderPath, "addDir");
+    if (!folderAlreadyMoved) {
+      this.fileWatcher.suppressNextEvent(oldFolderPath, "unlinkDir");
+      this.fileWatcher.suppressNextEvent(newFolderPath, "addDir");
 
-    try {
-      fs.mkdirSync(path.dirname(newFolderPath), { recursive: true });
-      fs.renameSync(oldFolderPath, newFolderPath);
-    } catch (error) {
-      log.warn(
-        `Failed to relocate children folder for moved instance ${guid} (left at old location):`,
-        error,
-      );
-      return;
+      try {
+        fs.mkdirSync(path.dirname(newFolderPath), { recursive: true });
+        fs.renameSync(oldFolderPath, newFolderPath);
+      } catch (error) {
+        log.warn(
+          `Failed to relocate children folder for moved instance ${guid} (left at old location):`,
+          error,
+        );
+        return;
+      }
     }
 
     for (const descendant of descendants) {
@@ -1227,6 +1310,10 @@ export class SyncDaemon {
         clearTimeout(entry.timer);
       }
       this.pendingInstanceDeletes.clear();
+      for (const timer of this.untrackedDirDeleteTimers) {
+        clearTimeout(timer);
+      }
+      this.untrackedDirDeleteTimers.clear();
       // Flush queued work so the last changes aren't lost
       if (this.sourcemapTimer) {
         this.regenerateSourcemap();

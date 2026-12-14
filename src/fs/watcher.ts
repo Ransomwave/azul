@@ -43,7 +43,9 @@ export class FileWatcher {
   public watch(directory: string): void {
     if (this.watcher) {
       log.warn("Watcher already running, stopping it first");
-      this.stop();
+      this.closeWatcher().catch((error) =>
+        log.warn("Failed to close the previous file watcher:", error),
+      );
     }
 
     log.info(`Starting file watcher on: ${directory}`);
@@ -286,16 +288,27 @@ export class FileWatcher {
   }
 
   /**
+   * Close the current chokidar watcher and drop its pending debounced events.
+   * The watcher is detached before the close is awaited, so a watch() started
+   * meanwhile keeps its own watcher instead of having it cleared once the old
+   * close resolves.
+   */
+  private async closeWatcher(): Promise<void> {
+    const watcher = this.watcher;
+    this.watcher = null;
+
+
+    if (!watcher) return;
+    await watcher.close();
+    log.info("File watcher stopped");
+  }
+
+  /**
    * Stop watching
    */
   public async stop(): Promise<void> {
-    if (this.watcher) {
-      await this.watcher.close();
-      this.watcher = null;
-      log.info("File watcher stopped");
-    }
+    await this.closeWatcher();
 
-    // Clear all pending timers
     for (const timer of this.debounceTimers.values()) {
       clearTimeout(timer);
     }

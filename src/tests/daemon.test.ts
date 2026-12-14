@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { SyncDaemon } from "../index.js";
 import { config } from "../config.js";
+import { FileWatcher } from "../fs/watcher.js";
 import { isVersionCompatible } from "../util/versionUtils.js";
 
 function makeTempDir(prefix = "azul-test-") {
@@ -319,15 +320,31 @@ test("filesystem live sync triggers createInstance and deleteInstance IPC messag
 
     sentMessages.length = 0;
 
-    // Test handleDirDelete
+    // Test handleDirDelete: the folder is resolved through the tree once Studio has echoed it
     (daemon as any).handleDirDelete(dirPath);
+    assert.strictEqual(sentMessages.length, 0, "never deletes by path");
 
-    assert.strictEqual(sentMessages.length, 1);
-    assert.deepStrictEqual(sentMessages[0], {
-      type: "deleteInstance",
-      guid: undefined,
-      path: ["ReplicatedStorage", "NewFolder"],
-    });
+    (daemon as any).tree.applyFullSnapshot([
+      {
+        guid: "rs",
+        className: "ReplicatedStorage",
+        name: "ReplicatedStorage",
+        path: ["ReplicatedStorage"],
+        parentGuid: "root",
+      },
+      {
+        guid: "gNewFolder",
+        className: "Folder",
+        name: "NewFolder",
+        path: ["ReplicatedStorage", "NewFolder"],
+        parentGuid: "rs",
+      },
+    ]);
+    await wait((daemon as any).moveWindowMs + 50);
+
+    assert.deepStrictEqual(sentMessages, [
+      { type: "deleteInstance", guid: "gNewFolder", path: undefined },
+    ]);
   } finally {
     await daemon?.stop();
     config.syncDir = prevSyncDir;
@@ -578,6 +595,231 @@ test("moving a script file on disk moves the instance and preserves non-script d
     config.sourcemapPath = prevSourcemapPath;
     config.port = prevPort;
     config.liveFsSync = prevLiveFsSync;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("a script edited in the same poll window as its move sends the new source with the move", async () => {
+  const tmp = makeTempDir();
+  const prevSyncDir = config.syncDir;
+  const prevSourcemapPath = config.sourcemapPath;
+  const prevPort = config.port;
+  const prevLiveFsSync = config.liveFsSync;
+  let daemon: SyncDaemon | undefined;
+
+  try {
+    config.syncDir = tmp;
+    config.sourcemapPath = path.join(tmp, "sourcemap.json");
+    config.port = 0;
+    config.liveFsSync = { ...prevLiveFsSync, enabled: true };
+
+    daemon = new SyncDaemon();
+
+    const tree = (daemon as any).tree;
+    tree.applyFullSnapshot([
+      {
+        guid: "rs",
+        className: "ReplicatedStorage",
+        name: "ReplicatedStorage",
+        path: ["ReplicatedStorage"],
+        parentGuid: "root",
+      },
+      {
+        guid: "gM",
+        className: "ModuleScript",
+        name: "OldName",
+        path: ["ReplicatedStorage", "OldName"],
+        parentGuid: "rs",
+        source: "return 'old'",
+      },
+    ]);
+    (daemon as any).fileWriter.writeTree(tree.getAllNodes());
+    (daemon as any).recordInodes();
+
+    const sentMessages: any[] = [];
+    (daemon as any).ipc.send = (msg: any) => {
+      sentMessages.push(msg);
+      return true;
+    };
+
+    const oldScript = path.join(tmp, "ReplicatedStorage", "OldName.luau");
+    const newScript = path.join(tmp, "ReplicatedStorage", "NewName.luau");
+    const editedSource = "return 'new'";
+    fs.renameSync(oldScript, newScript);
+    fs.writeFileSync(newScript, editedSource);
+
+    (daemon as any).handleFileDelete(oldScript);
+    (daemon as any).handleFileAdd(
+      newScript,
+      fs.readFileSync(newScript, "utf8"),
+    );
+
+    const moves = sentMessages.filter((m) => m.type === "moveInstance");
+    assert.strictEqual(moves.length, 1);
+    assert.strictEqual(moves[0].guid, "gM");
+    assert.strictEqual(moves[0].name, "NewName");
+    assert.strictEqual(moves[0].source, editedSource);
+    assert.strictEqual(tree.getNode("gM").source, editedSource);
+  } finally {
+    await daemon?.stop();
+    config.syncDir = prevSyncDir;
+    config.sourcemapPath = prevSourcemapPath;
+    config.port = prevPort;
+    config.liveFsSync = prevLiveFsSync;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Renames `Old.luau` + `Old/Child.luau` to `New` on disk as two separate renames,
+ * feeds the daemon the given events, and returns what it sent to Studio.
+ */
+async function renameScriptAndFolderSeparately(
+  feedEvents: (daemon: any, paths: Record<string, string>) => void,
+) {
+  const tmp = makeTempDir();
+  const prevSyncDir = config.syncDir;
+  const prevSourcemapPath = config.sourcemapPath;
+  const prevPort = config.port;
+  const prevLiveFsSync = config.liveFsSync;
+  let daemon: SyncDaemon | undefined;
+
+  try {
+    config.syncDir = tmp;
+    config.sourcemapPath = path.join(tmp, "sourcemap.json");
+    config.port = 0;
+    config.liveFsSync = { ...prevLiveFsSync, enabled: true };
+
+    daemon = new SyncDaemon();
+    const tree = (daemon as any).tree;
+    tree.applyFullSnapshot([
+      {
+        guid: "rs",
+        className: "ReplicatedStorage",
+        name: "ReplicatedStorage",
+        path: ["ReplicatedStorage"],
+        parentGuid: "root",
+      },
+      {
+        guid: "gScript",
+        className: "ModuleScript",
+        name: "Old",
+        path: ["ReplicatedStorage", "Old"],
+        parentGuid: "rs",
+        source: "return 'parent'",
+      },
+      {
+        guid: "gChild",
+        className: "ModuleScript",
+        name: "Child",
+        path: ["ReplicatedStorage", "Old", "Child"],
+        parentGuid: "gScript",
+        source: "return 'child'",
+      },
+    ]);
+    (daemon as any).fileWriter.writeTree(tree.getAllNodes());
+    (daemon as any).recordInodes();
+
+    const sentMessages: any[] = [];
+    (daemon as any).ipc.send = (msg: any) => {
+      sentMessages.push(msg);
+      return true;
+    };
+
+    const storage = path.join(tmp, "ReplicatedStorage");
+    const paths = {
+      oldScript: path.join(storage, "Old.luau"),
+      newScript: path.join(storage, "New.luau"),
+      oldFolder: path.join(storage, "Old"),
+      newFolder: path.join(storage, "New"),
+      oldChild: path.join(storage, "Old", "Child.luau"),
+      newChild: path.join(storage, "New", "Child.luau"),
+    };
+    fs.renameSync(paths.oldScript, paths.newScript);
+    fs.renameSync(paths.oldFolder, paths.newFolder);
+
+    feedEvents(daemon, paths);
+    await wait((daemon as any).moveWindowMs + 50);
+
+    return {
+      sentMessages,
+      childFile: (daemon as any).fileWriter.getMapping("gChild")?.filePath,
+      newChildPath: paths.newChild,
+    };
+  } finally {
+    await daemon?.stop();
+    config.syncDir = prevSyncDir;
+    config.sourcemapPath = prevSourcemapPath;
+    config.port = prevPort;
+    config.liveFsSync = prevLiveFsSync;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function assertOnlyTheScriptMoved(result: {
+  sentMessages: any[];
+  childFile: string | undefined;
+  newChildPath: string;
+}) {
+  const types = result.sentMessages.map((m) => m.type);
+  assert.ok(!types.includes("deleteInstance"), `no deletes: ${types}`);
+  assert.ok(!types.includes("createInstance"), `no creates: ${types}`);
+  const moves = result.sentMessages.filter((m) => m.type === "moveInstance");
+  assert.deepStrictEqual(
+    moves.map((m) => [m.guid, m.name]),
+    [["gScript", "New"]],
+  );
+  assert.strictEqual(result.childFile, result.newChildPath);
+}
+
+test("renaming a script and its folder separately keeps the script when the script's events come first", async () => {
+  const result = await renameScriptAndFolderSeparately((daemon, paths) => {
+    daemon.handleFileDelete(paths.oldScript);
+    daemon.handleDirDelete(paths.oldFolder);
+    daemon.handleFileAdd(
+      paths.newScript,
+      fs.readFileSync(paths.newScript, "utf8"),
+    );
+    daemon.handleDirAdd(paths.newFolder);
+  });
+  assertOnlyTheScriptMoved(result);
+});
+
+test("renaming a script and its folder separately keeps the script when the folder's events come first", async () => {
+  const result = await renameScriptAndFolderSeparately((daemon, paths) => {
+    daemon.handleDirDelete(paths.oldFolder);
+    daemon.handleFileDelete(paths.oldChild);
+    daemon.handleDirAdd(paths.newFolder);
+    daemon.handleFileAdd(
+      paths.newChild,
+      fs.readFileSync(paths.newChild, "utf8"),
+    );
+    // The script's own unlink and add are suppressed by the watcher once its move is applied
+    assert.ok(
+      daemon.fileWatcher.suppressedEvents.get(paths.oldScript)?.has("unlink"),
+    );
+    daemon.handleFileAdd(
+      paths.newScript,
+      fs.readFileSync(paths.newScript, "utf8"),
+    );
+  });
+  assertOnlyTheScriptMoved(result);
+});
+
+test("restarting the file watcher keeps the new watcher", async () => {
+  const tmp = makeTempDir();
+  const watcher = new FileWatcher();
+
+  try {
+    watcher.watch(tmp);
+    watcher.watch(tmp);
+    await wait(100);
+    assert.notStrictEqual((watcher as any).watcher, null);
+
+    await watcher.stop();
+    assert.strictEqual((watcher as any).watcher, null);
+  } finally {
+    await watcher.stop();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

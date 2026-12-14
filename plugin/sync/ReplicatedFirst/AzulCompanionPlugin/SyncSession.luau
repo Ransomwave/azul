@@ -36,9 +36,7 @@ export type SyncSession = {
 	guidMap: { [string]: Instance },
 	usedGuids: { [string]: boolean },
 	lastHeartbeat: number,
-	applyingPatch: boolean,
-	lastPatchTime: { [string]: number },
-	recentPatches: { [string]: boolean },
+	patchedSources: { [string]: string },
 	lastInstanceUpdate: { [string]: { key: string, t: number } },
 	connections: { RBXScriptConnection },
 	suppressOutbound: boolean,
@@ -125,9 +123,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	self.guidMap = {}
 	self.usedGuids = {}
 	self.lastHeartbeat = 0
-	self.applyingPatch = false
-	self.lastPatchTime = {}
-	self.recentPatches = {}
+	self.patchedSources = {}
 	self.lastInstanceUpdate = {}
 	self.connections = {}
 	self.suppressOutbound = false
@@ -333,28 +329,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if self.suppressOutbound or not shouldSync(changedScript) then return end
 
 		local guid = AzulService.getOrCreateGUID(changedScript, self.trackedInstances, self.guidMap, self.usedGuids)
+		local source = ScriptEditorService:GetEditorSource(changedScript)
 
-		if self.recentPatches[guid] then
-			self:debugPrint(
-				"Ignoring change (was just patched from daemon):",
-				`{changedScript.Parent}.{changedScript.Name}`
-			)
-			self.recentPatches[guid] = nil
+		-- A patch echoes through several signals; any of them still showing the patched source is that echo
+		if self.patchedSources[guid] == source then
+			self:debugPrint("Ignoring change (matches daemon patch):", `{changedScript.Parent}.{changedScript.Name}`)
 			return
 		end
-
-		if self.applyingPatch then return end
-
-		local lastPatch = self.lastPatchTime[guid] or 0
-		local now = tick()
-		if now - lastPatch < 1 then
-			self:debugPrint("Ignoring change (too soon after patch):", `{changedScript.Parent}.{changedScript.Name}`)
-			return
-		end
+		self.patchedSources[guid] = nil
 
 		local path = AzulService.getInstancePath(changedScript)
 		if not path then return end
-		local source = ScriptEditorService:GetEditorSource(changedScript)
 
 		queueScriptChange({
 			guid = guid,
@@ -478,6 +463,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		local data = AzulService.instanceToData(instance, self.trackedInstances, self.guidMap, self.usedGuids)
 		if not data then return end
+		-- A reparent through nil fires Removing then Added in one batch; the re-add cancels the queued delete
+		self.pendingDeletes[data.guid] = nil
 		sendInstanceUpdateDedup(instance)
 		attachListeners(instance)
 	end
@@ -681,24 +668,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:debugPrint("Patch requested for GUID:", message.guid)
 			local instance = self.guidMap[message.guid]
 			if instance and AzulService.isScript(instance) then
-				setOutboundSuppressed(true)
-				self.recentPatches[message.guid] = true
-				self.lastPatchTime[message.guid] = tick()
-
-				self.applyingPatch = true
+				self.patchedSources[message.guid] = message.source
 				AzulService.setScriptSource(instance :: Script, message.source)
-
-				task.delay(0.2, function()
-					self.applyingPatch = false
-					setOutboundSuppressed(false)
-				end)
-
 				self:infoPrint("Updated script:", `{instance.Parent}.{instance.Name}`)
-
-				task.delay(0.2, function()
-					task.wait(0.2)
-					self.recentPatches[message.guid] = nil
-				end)
 			else
 				warn("[Azul]: Cannot apply patch - instance not found for GUID:", message.guid)
 				local count = 0
@@ -854,6 +826,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					end
 					instance = migrated
 					if AzulService.isScript(instance) and message.source ~= nil then
+						self.patchedSources[message.guid] = message.source
 						AzulService.setScriptSource(instance :: Script, message.source)
 					end
 					Serializer.applySerializedProperties(instance, message.properties)
@@ -865,6 +838,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				-- (scripts AND non-script instances) moves with it, keeping GUIDs.
 				instance.Parent = parent
 				instance.Name = targetName
+				-- The file was edited along with the rename; apply it before the move is echoed back
+				if AzulService.isScript(instance) and message.source ~= nil then
+					self.patchedSources[message.guid] = message.source
+					AzulService.setScriptSource(instance :: Script, message.source)
+				end
 				Serializer.applySerializedProperties(instance, message.properties)
 				return instance
 			end)
@@ -1264,6 +1242,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		table.clear(self.pendingScriptChangeReady)
 		table.clear(self.scriptChangeDebounceTokenByGuid)
 		table.clear(self.pendingDeletes)
+		table.clear(self.patchedSources)
 
 		self.batchingEnabled = false
 		self.batchFlushToken += 1
