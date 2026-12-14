@@ -297,6 +297,10 @@ export class FileWatcher {
     const watcher = this.watcher;
     this.watcher = null;
 
+    for (const timer of this.debounceTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.debounceTimers.clear();
 
     if (!watcher) return;
     await watcher.close();
@@ -309,10 +313,6 @@ export class FileWatcher {
   public async stop(): Promise<void> {
     await this.closeWatcher();
 
-    for (const timer of this.debounceTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.debounceTimers.clear();
     this.suppressedUntil.clear();
     this.expectedContents.clear();
     this.suppressedEvents.clear();
