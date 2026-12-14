@@ -668,6 +668,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:debugPrint("Patch requested for GUID:", message.guid)
 			local instance = self.guidMap[message.guid]
 			if instance and AzulService.isScript(instance) then
+				-- The patch is newer than any Studio edit still waiting out its debounce
+				self.pendingScriptChanges[message.guid] = nil
+				self.pendingScriptChangeReady[message.guid] = nil
+				self.scriptChangeDebounceTokenByGuid[message.guid] = (
+					self.scriptChangeDebounceTokenByGuid[message.guid] or 0
+				) + 1
+
 				self.patchedSources[message.guid] = message.source
 				AzulService.setScriptSource(instance :: Script, message.source)
 				self:infoPrint("Updated script:", `{instance.Parent}.{instance.Name}`)
