@@ -9,8 +9,8 @@
   - Example: `azul push -s Foo.luau Bar.luau ./things/Baz.luau -d ReplicatedStorage`
   - Supports nested files: if `Foo.luau` has a sibling `Foo/Child.luau`, it will appear as `Foo.Child` in Studio.
 - New: Rewrote CLI argument parsing with [Commander](https://github.com/tj/commander.js).
-  - Unknown or misspelled flags, and flags passed to the wrong command, are now errors instead of being silently ignored.
   - Each command has its own help: `azul <command> --help`.
+  - Unknown, misspelled or wrongly passed flags, are now errors instead of being silently ignored.
 - New: `azul push` catches misspelled destination services (#89)
   - Wrong casing: `workspace` -> `Workspace`.
   - Misspellings: `Wokrspace` asks if you meant `Workspace`.
@@ -21,11 +21,15 @@
   - Also works for Rojo Compatibility.
 - Fix: `azul push --rojo` no longer creates a duplicate Folder when a destination segment is a script (e.g. `-d ReplicatedFirst.MyScript.Vendor`).
 - Fix: `push` & `build` keep children under their pushed parent when a same-named instance of another class already exists (e.g. a Folder turned into a ModuleScript).
+- Fix: Renaming a script and its children folder separately no longer creates a duplicate Folder in Studio.
+- Fix: A script edited in the same poll window as its move keeps the new content instead of being overwritten by Studio.
 
 ### Plugin
 
-- Fix: Notification for pushing and building instead of silently working in the background.
+- New: Notification for `push`ing and `build`ing instead of silently working in the background.
+- Fix: Disconnecting during a build or push no longer interrupts the snapshot being applied.
 - Fix: Correct references to `SourceSans.json` with `SourceSansPro.json`. (#87)
+- Fix: Edits made in Studio right after a daemon patch are no longer ignored. Older pending edits no longer overwrite a newer file change.
 
 ## [2.5.0]
 
