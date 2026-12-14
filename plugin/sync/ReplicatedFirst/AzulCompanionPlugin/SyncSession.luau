@@ -280,6 +280,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end)
 	end
 
+	--- Drops a Studio edit still waiting out its debounce, for a source from the daemon that is newer than it
+	local function discardPendingScriptChange(guid: string)
+		self.pendingScriptChanges[guid] = nil
+		self.pendingScriptChangeReady[guid] = nil
+		self.scriptChangeDebounceTokenByGuid[guid] = (self.scriptChangeDebounceTokenByGuid[guid] or 0) + 1
+	end
+
 	local function queueDeletion(guid: string)
 		if self.suppressOutbound or not self.syncEnabled then return end
 		if not guid or guid == "" then return end
@@ -668,13 +675,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:debugPrint("Patch requested for GUID:", message.guid)
 			local instance = self.guidMap[message.guid]
 			if instance and AzulService.isScript(instance) then
-				-- The patch is newer than any Studio edit still waiting out its debounce
-				self.pendingScriptChanges[message.guid] = nil
-				self.pendingScriptChangeReady[message.guid] = nil
-				self.scriptChangeDebounceTokenByGuid[message.guid] = (
-					self.scriptChangeDebounceTokenByGuid[message.guid] or 0
-				) + 1
-
+				discardPendingScriptChange(message.guid)
 				self.patchedSources[message.guid] = message.source
 				AzulService.setScriptSource(instance :: Script, message.source)
 				self:infoPrint("Updated script:", `{instance.Parent}.{instance.Name}`)
@@ -833,6 +834,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					end
 					instance = migrated
 					if AzulService.isScript(instance) and message.source ~= nil then
+						discardPendingScriptChange(message.guid)
 						self.patchedSources[message.guid] = message.source
 						AzulService.setScriptSource(instance :: Script, message.source)
 					end
@@ -847,6 +849,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				instance.Name = targetName
 				-- The file was edited along with the rename; apply it before the move is echoed back
 				if AzulService.isScript(instance) and message.source ~= nil then
+					discardPendingScriptChange(message.guid)
 					self.patchedSources[message.guid] = message.source
 					AzulService.setScriptSource(instance :: Script, message.source)
 				end
