@@ -6,6 +6,8 @@
 
 - Fix: `azul build` from a sourcemap that is missing or invalid (e.g. left with merge conflicts) now stops without touching Studio, instead of falling back to a filesystem build.
 - Fix: Packed sourcemaps no longer store a `packedAt` timestamp, which made every pack differ and every merge between branches conflict.
+- Fix: Packing writes properties and attributes in a stable order, so values like Terrain's `MaterialColors` no longer shuffle between packs.
+- Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
 
 ## [2.6.0]
 

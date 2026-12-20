@@ -6,6 +6,7 @@ import type { TreeNode } from "./fs/treeManager.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
 import { isScriptClassName } from "./util/scriptFile.js";
+import { canonicalizeEncodedValues } from "./sourcemap/canonicalValues.js";
 import type {
   FullSnapshotMessage,
   InstanceData,
@@ -226,15 +227,17 @@ export function buildPackedSourcemap(
     }
 
     if (item.properties && Object.keys(item.properties).length > 0) {
-      node.properties = Object.fromEntries(
-        Object.entries(item.properties).map(([key, value]) => [
-          key,
-          remapRef(value, refIds),
-        ]),
+      node.properties = canonicalizeEncodedValues(
+        Object.fromEntries(
+          Object.entries(item.properties).map(([key, value]) => [
+            key,
+            remapRef(value, refIds),
+          ]),
+        ),
       );
     }
     if (item.attributes && Object.keys(item.attributes).length > 0) {
-      node.attributes = item.attributes;
+      node.attributes = canonicalizeEncodedValues(item.attributes);
     }
     if (item.tags && item.tags.length > 0) {
       node.tags = item.tags;
