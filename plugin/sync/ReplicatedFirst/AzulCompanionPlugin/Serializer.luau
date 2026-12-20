@@ -38,6 +38,8 @@ local EXCLUDED_PROPERTIES: { [string]: boolean } = {
 	Source = true,
 	Attributes = true,
 	Tags = true,
+	-- Only place files set it; Roblox ignores script writes, so a build could never restore it.
+	FormFactor = true,
 }
 
 -- Read-only properties are collected because some round-trip through dedicated

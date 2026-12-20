@@ -12,6 +12,10 @@
 - Fix: Packing leaves out where the Studio camera is looking, so moving around the editor no longer changes the packed sourcemap.
 - Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
 
+### Plugin
+
+- Fix: Packing no longer collects `FormFactor`, which Roblox ignores when set from a script, so building and packing the default Baseplate no longer changes its packed sourcemap.
+
 ## [2.6.0]
 
 ### Daemon
