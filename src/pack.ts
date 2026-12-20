@@ -35,7 +35,6 @@ export interface SourcemapRoot {
   children: SourcemapNode[];
   _azul?: {
     packVersion?: number;
-    packedAt?: string;
     mode?: "all" | "scripts-and-descendants";
     placeId?: number;
   };
@@ -254,7 +253,6 @@ export function buildPackedSourcemap(
 
   root._azul = {
     packVersion: PACK_VERSION,
-    packedAt: new Date().toISOString(),
     mode: options.scriptsAndDescendantsOnly ? "scripts-and-descendants" : "all",
     // 0 means the place was never saved to Roblox, so there is nothing to open.
     placeId:

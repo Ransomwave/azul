@@ -65,7 +65,10 @@ test("PackCommand.buildSourcemap produces _azul metadata, packed properties, and
       snapshot,
       123456789,
     );
-    assert.strictEqual(typeof root._azul?.packedAt, "string");
+    assert.ok(
+      !("packedAt" in root._azul!),
+      "packing an unchanged place gives the same file",
+    );
     assert.strictEqual(root._azul?.packVersion, 2);
     assert.strictEqual(root._azul?.placeId, 123456789);
     assert.strictEqual(packedCount, 1);

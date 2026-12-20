@@ -5,6 +5,7 @@
 ### Daemon
 
 - Fix: `azul build` from a sourcemap that is missing or invalid (e.g. left with merge conflicts) now stops without touching Studio, instead of falling back to a filesystem build.
+- Fix: Packed sourcemaps no longer store a `packedAt` timestamp, which made every pack differ and every merge between branches conflict.
 
 ## [2.6.0]
 
