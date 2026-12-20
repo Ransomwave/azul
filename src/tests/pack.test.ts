@@ -262,3 +262,20 @@ test("buildPackedSourcemap leaves out where the editor camera is looking", () =>
     "Focus",
   ]);
 });
+
+test("writePackedSourcemap keeps the line endings the file was checked out with", () => {
+  const dir = tmpDir("azul-pack-eol-");
+  try {
+    const outputPath = path.join(dir, "game.sourcemap.json");
+    const sourcemap = { name: "Game", className: "DataModel", children: [] };
+    fs.writeFileSync(outputPath, "{\r\n}\r\n");
+
+    writePackedSourcemap(sourcemap, outputPath);
+
+    const written = fs.readFileSync(outputPath, "utf8");
+    assert.ok(written.includes("\r\n"));
+    assert.ok(!/[^\r]\n/.test(written), "every line ends with CRLF");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

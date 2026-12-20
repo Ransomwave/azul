@@ -8,7 +8,7 @@
 - Fix: Packed sourcemaps no longer store a `packedAt` timestamp, which made every pack differ and every merge between branches conflict.
 - Fix: Packing writes properties and attributes in a stable order, so values like Terrain's `MaterialColors` no longer shuffle between packs.
 - Fix: Sourcemaps, packs and builds order instances the same way on every machine, instead of depending on the system's locale.
-- Fix: Scripts that only differ in line endings are no longer rewritten on connect, which made git show every script as modified after switching branches with `core.autocrlf` on. Rewritten files keep their line endings, and Studio always gets LF.
+- Fix: Scripts that only differ in line endings are no longer rewritten on connect, which made git show every script as modified after switching branches with `core.autocrlf` on. Rewritten scripts and packed sourcemaps keep their line endings, and Studio always gets LF.
 - Fix: Packing leaves out where the Studio camera is looking, so moving around the editor no longer changes the packed sourcemap.
 - Fix: `azul --help` and other quick commands no longer crash on exit on Windows with Node 25 after checking for updates.
 - Fix: The warning for running Azul from inside the sync folder now shows up with the default `syncDir`, and no longer fires for folders that only start with its name (e.g. `syncthing`).

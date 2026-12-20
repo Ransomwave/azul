@@ -6,6 +6,7 @@ import type { TreeNode } from "./fs/treeManager.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
 import { compareCodePoints } from "./util/compare.js";
+import { withLineEndingsOf } from "./util/lineEndings.js";
 import { isScriptClassName } from "./util/scriptFile.js";
 import { canonicalizeEncodedValues } from "./sourcemap/canonicalValues.js";
 import type {
@@ -303,9 +304,13 @@ export function writePackedSourcemap(
     fs.mkdirSync(dir, { recursive: true });
   }
 
+  // Keeps the line endings git checked the file out with, so core.autocrlf doesn't mark it modified
+  const existing = fs.existsSync(outputPath)
+    ? fs.readFileSync(outputPath, "utf8")
+    : "";
   fs.writeFileSync(
     outputPath,
-    `${JSON.stringify(sourcemap, null, 2)}\n`,
+    withLineEndingsOf(existing, `${JSON.stringify(sourcemap, null, 2)}\n`),
     "utf8",
   );
 }
