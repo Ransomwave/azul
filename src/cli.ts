@@ -318,7 +318,7 @@ async function runBuild(options: BuildOptions): Promise<void> {
     }
   }
 
-  await new BuildCommand({
+  const built = await new BuildCommand({
     syncDir: config.syncDir,
     rojoMode: options.rojo,
     rojoProjectFile: options.rojoProject ?? undefined,
@@ -327,6 +327,7 @@ async function runBuild(options: BuildOptions): Promise<void> {
     sourcemapPath: interactiveSourcemapPath,
     destructive: interactiveDestructive,
   }).run();
+  if (!built) process.exit(1);
 
   log.info("Build command completed.");
   log.info("Run 'azul' to resume live sync if needed.");

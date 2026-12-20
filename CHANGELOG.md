@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Daemon
+
+- Fix: `azul build` from a sourcemap that is missing or invalid (e.g. left with merge conflicts) now stops without touching Studio, instead of falling back to a filesystem build.
+
 ## [2.6.0]
 
 ### Daemon
