@@ -44,6 +44,9 @@ export interface SourcemapRoot {
 
 const PACK_VERSION = 2;
 
+/** Where the Studio viewport is looking, which changes whenever someone moves around in the editor. */
+const EDITOR_CAMERA_VIEW_PROPERTIES = new Set(["CFrame", "Focus"]);
+
 /**
  * Packs a one-shot snapshot from Studio into a sourcemap.json.
  */
@@ -208,6 +211,11 @@ export function buildPackedSourcemap(
     }
   }
 
+  const editorCameraGuid = getRefGuid(
+    snapshot.find((item) => item.className === "Workspace")?.properties
+      ?.CurrentCamera,
+  );
+
   let packedCount = 0;
 
   for (const item of sorted) {
@@ -227,13 +235,15 @@ export function buildPackedSourcemap(
       }
     }
 
-    if (item.properties && Object.keys(item.properties).length > 0) {
+    const properties = Object.entries(item.properties ?? {}).filter(
+      ([key]) =>
+        item.guid !== editorCameraGuid ||
+        !EDITOR_CAMERA_VIEW_PROPERTIES.has(key),
+    );
+    if (properties.length > 0) {
       node.properties = canonicalizeEncodedValues(
         Object.fromEntries(
-          Object.entries(item.properties).map(([key, value]) => [
-            key,
-            remapRef(value, refIds),
-          ]),
+          properties.map(([key, value]) => [key, remapRef(value, refIds)]),
         ),
       );
     }

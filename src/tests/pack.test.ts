@@ -212,3 +212,53 @@ test("buildPackedSourcemap gives only Ref targets a session-independent ID", () 
   });
   assert.deepStrictEqual(pack(5000), packed);
 });
+
+test("buildPackedSourcemap leaves out where the editor camera is looking", () => {
+  const view = {
+    CFrame: { CFrame: { position: [1, 2, 3] } },
+    Focus: { CFrame: { position: [4, 5, 6] } },
+    FieldOfView: { Float32: 50 },
+  };
+  const { sourcemap } = buildPackedSourcemap(
+    [
+      {
+        guid: "ws",
+        className: "Workspace",
+        name: "Workspace",
+        path: ["Workspace"],
+        properties: {
+          CurrentCamera: {
+            Ref: { guid: "cam", path: ["Workspace", "Camera"] },
+          },
+        },
+      },
+      {
+        guid: "cam",
+        className: "Camera",
+        name: "Camera",
+        path: ["Workspace", "Camera"],
+        parentGuid: "ws",
+        properties: view,
+      },
+      {
+        guid: "other",
+        className: "Camera",
+        name: "ViewportCamera",
+        path: ["Workspace", "ViewportCamera"],
+        parentGuid: "ws",
+        properties: view,
+      },
+    ],
+    { resolveScriptPath: () => undefined },
+  );
+
+  const [editorCamera, viewportCamera] = sourcemap.children[0].children!;
+  assert.deepStrictEqual(editorCamera.properties, {
+    FieldOfView: { Float32: 50 },
+  });
+  assert.deepStrictEqual(Object.keys(viewportCamera.properties!), [
+    "CFrame",
+    "FieldOfView",
+    "Focus",
+  ]);
+});
