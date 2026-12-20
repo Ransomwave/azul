@@ -481,6 +481,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		local includeProperties = options and options.includeProperties == true
 		local scriptsAndDescendantsOnly = options and options.scriptsAndDescendantsOnly == true
+		-- Pack snapshots end the session, so only a live sync needs listeners
+		local isLiveSync = not includeProperties and not scriptsAndDescendantsOnly
 		local includeAncestorsOfScripts: { [Instance]: boolean } = {}
 
 		if scriptsAndDescendantsOnly then
@@ -540,6 +542,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 					self.trackedInstances[instance] = data.guid
 					self.guidMap[data.guid] = instance
+					-- Attached before the snapshot is sent, so edits right after the daemon syncs aren't missed
+					if isLiveSync then attachListeners(instance) end
 
 					if AzulService.isScript(instance) then
 						scriptCount += 1
@@ -1095,28 +1099,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				self:stopSync()
 				return
 			end
-
-			-- Handshake succeeded: now set up per-instance listeners.
-			-- Deferred so the handshake ack can finish processing first.
-			task.defer(function()
-				local ok, err = pcall(function()
-					local function setupListeners(parent)
-						for _, child in ipairs(parent:GetChildren()) do
-							attachListeners(child)
-							setupListeners(child)
-						end
-					end
-
-					for _, service in ipairs(game:GetChildren()) do
-						setupListeners(service)
-						task.wait()
-					end
-				end)
-				if not ok then
-					warn("[Azul]: Error during listener setup:", err)
-					self:stopSync()
-				end
-			end)
 
 			local descendantAddedConnection = game.DescendantAdded:Connect(function(instance)
 				if self.syncEnabled then onInstanceAdded(instance) end

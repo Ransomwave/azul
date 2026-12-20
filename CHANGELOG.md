@@ -15,6 +15,7 @@
 ### Plugin
 
 - Fix: Packing no longer collects `FormFactor`, which Roblox ignores when set from a script, so building and packing the default Baseplate no longer changes its packed sourcemap.
+- Fix: Script edits made right after connecting are no longer missed.
 
 ## [2.6.0]
 
