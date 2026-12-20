@@ -4,6 +4,7 @@ import { promises as fsp } from "node:fs";
 import { IPCServer } from "./ipc/server.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
+import { toStudioSource } from "./util/lineEndings.js";
 import { compareCodePoints } from "./util/compare.js";
 import { SnapshotBuilder } from "./snapshot.js";
 import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
@@ -684,7 +685,7 @@ export class PushCommand {
     const instanceName = instancePath[instancePath.length - 1] ?? scriptName;
     const source = replaceSelfRequires(
       instanceName,
-      await fsp.readFile(sourceFile, "utf-8"),
+      toStudioSource(await fsp.readFile(sourceFile, "utf-8")),
     );
 
     // Get the sourcemap node for this file, if it exists, so we can pull properties/attributes/tags from it

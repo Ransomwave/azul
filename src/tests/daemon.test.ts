@@ -161,6 +161,58 @@ test("scriptChanged creates file when node missing", async () => {
   }
 });
 
+test("scriptChanged ignores and keeps a file's CRLF line endings", async () => {
+  const tmp = makeTempDir();
+  const prevSyncDir = config.syncDir;
+  const prevSourcemapPath = config.sourcemapPath;
+  const prevPort = config.port;
+  let daemon: SyncDaemon | undefined;
+  try {
+    config.syncDir = tmp;
+    config.sourcemapPath = path.join(tmp, "sourcemap.json");
+    config.port = 0;
+
+    const scriptPath = path.join(tmp, "ReplicatedStorage", "Foo.luau");
+    fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
+    fs.writeFileSync(scriptPath, "local a = 1\r\nreturn a\r\n");
+    const mtimeBefore = fs.statSync(scriptPath).mtimeMs;
+
+    daemon = new SyncDaemon();
+    const msg = {
+      type: "scriptChanged",
+      data: {
+        guid: "crlf1",
+        path: ["ReplicatedStorage", "Foo"],
+        className: "ModuleScript",
+        source: "local a = 1\nreturn a\n",
+      },
+    } as any;
+
+    await wait(20);
+    (daemon as any).handleStudioMessage(msg);
+    assert.equal(
+      fs.statSync(scriptPath).mtimeMs,
+      mtimeBefore,
+      "a file that only differs in line endings is left untouched",
+    );
+
+    (daemon as any).handleStudioMessage({
+      ...msg,
+      data: { ...msg.data, source: "local a = 2\nreturn a\n" },
+    });
+    assert.equal(
+      fs.readFileSync(scriptPath, "utf8"),
+      "local a = 2\r\nreturn a\r\n",
+    );
+  } finally {
+    await daemon?.stop();
+    config.syncDir = prevSyncDir;
+    config.sourcemapPath = prevSourcemapPath;
+    config.port = prevPort;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("deleted removes files and updates sourcemap", async () => {
   const tmp = makeTempDir();
   const prevSyncDir = config.syncDir;

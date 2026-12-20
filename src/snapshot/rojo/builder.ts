@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { log } from "../../util/log.js";
+import { toStudioSource } from "../../util/lineEndings.js";
 import { compareCodePoints } from "../../util/compare.js";
 import {
   classifyScriptFileName,
@@ -21,6 +22,10 @@ import { findDefaultProjectFile } from "../../rojoProject.js";
  * project and model files.
  * @throws On the first syntax error.
  */
+async function readScriptSource(filePath: string): Promise<string> {
+  return toStudioSource(await fs.readFile(filePath, "utf-8"));
+}
+
 function parseJsonc(text: string): any {
   const errors: ParseError[] = [];
   const parsed = parse(text, errors, { allowTrailingComma: true });
@@ -210,7 +215,7 @@ export class RojoSnapshotBuilder {
         const { className, scriptName, runContext } = classifyScriptFileName(
           path.basename(absRoot),
         );
-        const source = await fs.readFile(absRoot, "utf-8");
+        const source = await readScriptSource(absRoot);
 
         // If the root is a file, it becomes the single instance emitted at the destPrefix (or root if no prefix).
         const destPath =
@@ -430,7 +435,7 @@ export class RojoSnapshotBuilder {
           return;
         } else if (isScriptFileName(fileName)) {
           const { className, runContext } = classifyScriptFileName(fileName);
-          const source = await fs.readFile(absPath, "utf-8");
+          const source = await readScriptSource(absPath);
           this.moduleContainers.add(currentPath.join("/"));
           results.push({
             guid: this.makeGuid(),
@@ -623,7 +628,7 @@ export class RojoSnapshotBuilder {
         if (!isScriptFileName(fileName)) {
           throw new Error(`$path target ${absPath} is not a .lua/.luau file.`);
         }
-        const source = await fs.readFile(absPath, "utf-8");
+        const source = await readScriptSource(absPath);
         initScript = { fileName, source };
       }
     }
@@ -787,9 +792,8 @@ export class RojoSnapshotBuilder {
             const scriptClass = classifyScriptFileName(
               initEntry.name,
             ).className;
-            const source = await fs.readFile(
+            const source = await readScriptSource(
               path.join(dirPath, initEntry.name),
-              "utf-8",
             );
             rootInstance.className = scriptClass;
             rootInstance.source = source;
@@ -806,9 +810,8 @@ export class RojoSnapshotBuilder {
         const { className, runContext } = classifyScriptFileName(
           initEntry.name,
         );
-        const source = await fs.readFile(
+        const source = await readScriptSource(
           path.join(dirPath, initEntry.name),
-          "utf-8",
         );
         results.push({
           guid: this.makeGuid(),
@@ -882,9 +885,8 @@ export class RojoSnapshotBuilder {
             const scriptClass = classifyScriptFileName(
               companionScript.name,
             ).className;
-            const source = await fs.readFile(
+            const source = await readScriptSource(
               path.join(dirPath, companionScript.name),
-              "utf-8",
             );
             rootInstance.className = scriptClass;
             rootInstance.source = source;
@@ -965,7 +967,7 @@ export class RojoSnapshotBuilder {
         if (this.isOccupied([...destPath, scriptName])) {
           continue;
         }
-        const source = await fs.readFile(fullPath, "utf-8");
+        const source = await readScriptSource(fullPath);
         this.moduleContainers.add([...destPath, scriptName].join("/"));
         this.ensureFolder(destPath, results);
         results.push({
@@ -1199,7 +1201,7 @@ export class RojoSnapshotBuilder {
     for (const candidate of candidates) {
       const full = path.join(dirPath, candidate);
       if (await this.exists(full)) {
-        const source = await fs.readFile(full, "utf-8");
+        const source = await readScriptSource(full);
         return { fileName: candidate, source };
       }
     }
