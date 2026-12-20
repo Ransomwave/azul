@@ -4,6 +4,7 @@ import { promises as fsp } from "node:fs";
 import { IPCServer } from "./ipc/server.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
+import { compareCodePoints } from "./util/compare.js";
 import { SnapshotBuilder } from "./snapshot.js";
 import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
 import { generateGUID } from "./util/id.js";
@@ -872,7 +873,7 @@ export class PushCommand {
       if (a.path.length !== b.path.length) {
         return a.path.length - b.path.length;
       }
-      return a.path.join("/").localeCompare(b.path.join("/"));
+      return compareCodePoints(a.path.join("/"), b.path.join("/"));
     });
 
     if (deduped.length !== instances.length) {
@@ -1290,7 +1291,7 @@ export class PushCommand {
       }
 
       // Deterministic order
-      entries.sort((a, b) => a.name.localeCompare(b.name));
+      entries.sort((a, b) => compareCodePoints(a.name, b.name));
 
       const projectFile = findDefaultProjectFile(dir);
       if (projectFile) {

@@ -3,6 +3,7 @@ import * as path from "path";
 import { TreeNode } from "../fs/treeManager.js";
 import { FileMapping } from "../fs/fileWriter.js";
 import { log } from "../util/log.js";
+import { compareCodePoints } from "../util/compare.js";
 
 /**
  * Rojo-compatible sourcemap tree structure
@@ -42,13 +43,13 @@ export class SourcemapGenerator {
 
   private sortTreeNodes(nodes: Iterable<TreeNode>): TreeNode[] {
     return Array.from(nodes).sort((a, b) => {
-      const nameCompare = a.name.localeCompare(b.name);
+      const nameCompare = compareCodePoints(a.name, b.name);
       if (nameCompare !== 0) return nameCompare;
 
-      const classCompare = a.className.localeCompare(b.className);
+      const classCompare = compareCodePoints(a.className, b.className);
       if (classCompare !== 0) return classCompare;
 
-      return a.guid.localeCompare(b.guid);
+      return compareCodePoints(a.guid, b.guid);
     });
   }
 

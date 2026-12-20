@@ -1,3 +1,5 @@
+import { compareCodePoints } from "../util/compare.js";
+
 /** Encoded value types whose numbers are all 32-bit floats in Roblox. */
 const FLOAT32_TYPES = new Set([
   "Float32",
@@ -29,11 +31,6 @@ export function shortestFloat32(value: number): number {
     if (Math.fround(candidate) === target) return candidate;
   }
   return value;
-}
-
-function compareCodePoints(left: string, right: string): number {
-  if (left < right) return -1;
-  return left > right ? 1 : 0;
 }
 
 function sortKeysDeep(value: unknown): unknown {

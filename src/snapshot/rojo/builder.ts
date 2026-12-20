@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { log } from "../../util/log.js";
+import { compareCodePoints } from "../../util/compare.js";
 import {
   classifyScriptFileName,
   isInstanceJsonName,
@@ -259,7 +260,7 @@ export class RojoSnapshotBuilder {
       if (a.path.length !== b.path.length) {
         return a.path.length - b.path.length;
       }
-      return a.path.join("/").localeCompare(b.path.join("/"));
+      return compareCodePoints(a.path.join("/"), b.path.join("/"));
     });
 
     log.debug(`Instances emitted in Rojo compatibility build:`);

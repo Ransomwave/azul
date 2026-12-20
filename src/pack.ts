@@ -5,6 +5,7 @@ import { FileWriter } from "./fs/fileWriter.js";
 import type { TreeNode } from "./fs/treeManager.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
+import { compareCodePoints } from "./util/compare.js";
 import { isScriptClassName } from "./util/scriptFile.js";
 import { canonicalizeEncodedValues } from "./sourcemap/canonicalValues.js";
 import type {
@@ -188,7 +189,7 @@ export function buildPackedSourcemap(
     if (a.path.length !== b.path.length) {
       return a.path.length - b.path.length;
     }
-    return a.path.join("/").localeCompare(b.path.join("/"));
+    return compareCodePoints(a.path.join("/"), b.path.join("/"));
   });
 
   // Only Ref targets get an ID, numbered in sorted order so an unchanged place packs identically.
