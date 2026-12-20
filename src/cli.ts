@@ -221,16 +221,24 @@ async function runOpenStudio(options: OpenStudioOptions): Promise<void> {
   process.exit(0);
 }
 
+/** Whether `directory` is inside a project's sync folder, where Azul would nest another one. */
+function isInsideSyncDir(directory: string, syncDir: string): boolean {
+  for (let current = directory; ; current = dirname(current)) {
+    if (relative(current, resolve(dirname(current), syncDir)) === "") {
+      return true;
+    }
+    if (dirname(current) === current) return false;
+  }
+}
+
 /** Shared setup for commands that work on the local project. */
 async function startProjectCommand(options: GlobalOptions): Promise<void> {
   const currentPath = process.cwd();
-  if (
-    (currentPath.includes(`\\${config.syncDir}`) ||
-      currentPath.includes(`/${config.syncDir}`)) &&
-    options.warn
-  ) {
+  const syncDir = options.syncDir ?? config.syncDir;
+  if (options.warn && isInsideSyncDir(currentPath, syncDir)) {
+    const syncFolderName = basename(syncDir);
     log.warn(
-      `Looks like you're trying to run Azul from within a '${config.syncDir}' directory. Running Azul here will create a directory like "/${config.syncDir}/${config.syncDir}/", which may be unintended.`,
+      `Looks like you're trying to run Azul from within a '${syncFolderName}' directory. Running Azul here will create a directory like "${syncFolderName}/${syncFolderName}/", which may be unintended.`,
     );
 
     const continueFromSyncDir = await prompt.getYesNoInput("Continue?");

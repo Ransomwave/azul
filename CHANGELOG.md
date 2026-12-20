@@ -11,6 +11,7 @@
 - Fix: Scripts that only differ in line endings are no longer rewritten on connect, which made git show every script as modified after switching branches with `core.autocrlf` on. Rewritten files keep their line endings, and Studio always gets LF.
 - Fix: Packing leaves out where the Studio camera is looking, so moving around the editor no longer changes the packed sourcemap.
 - Fix: `azul --help` and other quick commands no longer crash on exit on Windows with Node 25 after checking for updates.
+- Fix: The warning for running Azul from inside the sync folder now shows up with the default `syncDir`, and no longer fires for folders that only start with its name (e.g. `syncthing`).
 - Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
 
 ### Plugin
