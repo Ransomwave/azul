@@ -793,7 +793,9 @@ function Serializer.collectSerializedProperties(instance: Instance, options: Ser
 		if default == nil or not serializedValuesEqual(encoded, default) then properties[propertyName] = encoded end
 	end
 
-	debugPrint(`Collected properties for {instance:GetFullName()}: {HttpService:JSONEncode(properties)}`)
+	if Config.DEBUG_MODE and not Config.SILENT_MODE then
+		debugPrint(`Collected properties for {instance:GetFullName()}: {HttpService:JSONEncode(properties)}`)
+	end
 
 	return properties
 end
