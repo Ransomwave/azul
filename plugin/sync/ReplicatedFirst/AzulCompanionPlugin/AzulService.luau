@@ -182,8 +182,8 @@ function AzulService.isProtectedRobloxContainer(instance: Instance?): boolean
 	if instance:IsA("Terrain") then return true end
 
 	-- Top-level services cannot be destroyed or reparented
-	local okService = pcall(function() return game:GetService(instance.Name) end)
-	if instance.Parent == game and okService then return true end
+	-- GetService creates a missing service, so it only runs for children of the DataModel
+	if instance.Parent == game and pcall(function() return game:GetService(instance.Name) end) then return true end
 
 	-- Certain StarterPlayer children are locked (StarterPlayerScripts, StarterCharacterScripts, StarterGear)
 	local parent = instance.Parent
