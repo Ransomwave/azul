@@ -14,6 +14,7 @@ import {
   buildInstancesFromSourcemap,
   loadSourcemapPropertyIndex,
 } from "./sourcemap/propertyLoader.js";
+import { reconcileWithFilesystem } from "./sourcemap/reconcileFilesystem.js";
 
 interface BuildOptions {
   syncDir?: string;
@@ -94,7 +95,15 @@ export class BuildCommand {
           instance.source = replaceSelfRequires(instance.name, instance.source);
         }
       }
-      instances = built;
+
+      let fromFilesystem: InstanceData[];
+      try {
+        fromFilesystem = await builder.build();
+      } catch (error) {
+        log.error(`${error}`);
+        return false;
+      }
+      instances = reconcileWithFilesystem(built, fromFilesystem);
     }
 
     builtFromSourcemap = instances.length > 0;
