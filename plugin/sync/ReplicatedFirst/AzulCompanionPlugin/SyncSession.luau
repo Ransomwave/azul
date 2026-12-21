@@ -611,14 +611,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		This is to handle the case where the daemon might send a message before it receives our handshakeStudio message, 
 		which would indicate that the daemon is alive and has received our handshake attempt.
 		]=]
+	local function completeHandshake()
+		self.handshakeComplete = true
+		self.settingsStore:markPlaceSynced()
+		if self.ui then self.ui:UpdateHandshakeState(true) end
+		if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
+	end
+
 	local function implicitHandshake()
-		if not self.handshakeComplete then
-			self.handshakeComplete = true
-			self:debugPrint("Handshake implicitly satisfied by daemon message")
-			self.settingsStore:markPlaceSynced()
-			if self.ui then self.ui:UpdateHandshakeState(true) end
-			if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
-		end
+		if self.handshakeComplete then return end
+		self:debugPrint("Handshake implicitly satisfied by daemon message")
+		completeHandshake()
 	end
 
 	-- Roblox can't change an instance's ClassName in place. Recreates
@@ -985,14 +988,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 
 			if not self.handshakeComplete then
-				self.handshakeComplete = true
 				self:debugPrint("Handshake acknowledged by daemon")
 				self:infoPrint("Handshake with Daemon successful")
 				self:notify(`Connected to Daemon at {self.config.WS_URL}`)
 				sendDaemonConfig()
-				self.settingsStore:markPlaceSynced()
-				if self.ui then self.ui:UpdateHandshakeState(true) end
-				if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
+				completeHandshake()
 			end
 		elseif message.type == "daemonDisconnect" then
 			if not self.disconnectRequested then self:infoPrint("Daemon is shutting down; disconnecting plugin") end
