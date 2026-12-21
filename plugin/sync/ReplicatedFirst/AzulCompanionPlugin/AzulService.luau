@@ -122,6 +122,57 @@ function AzulService.getOrCreatePath(pathSegments: { string }): Instance
 	return current
 end
 
+--[=[
+	Gets the instance at a push destination whose root the snapshot defines, as `className`. A same-named instance of
+	another class is replaced and its children move to the replacement. When `destructive`, other same-named siblings
+	are destroyed so the destination resolves to one instance.
+]=]
+function AzulService.getOrCreateDestinationRoot(
+	destination: { string },
+	className: string,
+	destructive: boolean
+): Instance
+	local parentPath = table.clone(destination)
+	local rootName = table.remove(parentPath) :: string
+	local parent = AzulService.getOrCreatePath(parentPath)
+
+	local root: Instance? = nil
+	local otherSiblings: { Instance } = {}
+	for _, child in parent:GetChildren() do
+		if child.Name ~= rootName then continue end
+		if not root and child.ClassName == className then
+			root = child
+		elseif not AzulService.isProtectedRobloxContainer(child) then
+			table.insert(otherSiblings, child)
+		end
+	end
+
+	if not root then
+		local ok, replacement = pcall(Instance.new, className)
+		if not ok then return AzulService.getOrCreatePath(destination) end
+
+		replacement.Name = rootName
+		local replaced = table.remove(otherSiblings, 1)
+		if replaced then
+			for _, child in replaced:GetChildren() do
+				child.Parent = replacement
+			end
+			replaced:Destroy()
+		end
+		replacement.Parent = parent
+		root = replacement
+	end
+
+	if destructive then
+		for _, sibling in otherSiblings do
+			local ok, err = pcall(function() sibling:Destroy() end)
+			if not ok then warn(`[Azul]: Cannot destroy '{sibling.Name}': {err}`) end
+		end
+	end
+
+	return root :: Instance
+end
+
 function AzulService.isProtectedRobloxContainer(instance: Instance?): boolean
 	if not instance then return false end
 
@@ -284,7 +335,7 @@ function AzulService.instanceToDataDedup(
 	return data
 end
 
-type InstanceData = {
+export type InstanceData = {
 	guid: string,
 	className: string,
 	name: string,
