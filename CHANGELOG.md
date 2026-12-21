@@ -20,6 +20,7 @@
 - Fix: Script edits made right after connecting are no longer missed.
 - Fix: Pushing a source with an init script to a destination that doesn't exist yet no longer creates an extra Folder next to the script. (#97)
 - Fix: Instances named after a service (e.g. a Folder named `Teams`) no longer make Studio create that service.
+- Fix: Excluded parents now only exclude that exact path and what's inside it, instead of any path containing it (e.g. `ServerStorage.RecPluginsBackup`).
 
 ## [2.6.0]
 

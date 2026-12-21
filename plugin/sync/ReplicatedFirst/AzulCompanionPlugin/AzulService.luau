@@ -60,8 +60,9 @@ function AzulService.isExcluded(instance: Instance, serviceSet: { [string]: bool
 	if not instance then return true end
 
 	local fullName = instance:GetFullName()
-	for _, ancestorName in Config.EXCLUDED_PARENTS do
-		if fullName:find(ancestorName) then return true end
+	for _, excludedPath in Config.EXCLUDED_PARENTS do
+		local isUnderExcludedPath = fullName:sub(1, #excludedPath + 1) == `{excludedPath}.`
+		if fullName == excludedPath or isUnderExcludedPath then return true end
 	end
 
 	-- Walk up to the service
