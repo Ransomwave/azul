@@ -493,7 +493,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			for _, descendant in ipairs(game:GetDescendants()) do
 				if AzulService.isScript(descendant) and shouldIncludeInSnapshot(descendant) then
 					local current: Instance? = descendant
-					while current and current ~= game do
+					-- A marked ancestor means a previous script already walked the rest of this chain
+					while current and current ~= game and not includeAncestorsOfScripts[current] do
 						if shouldIncludeInSnapshot(current) then includeAncestorsOfScripts[current] = true end
 						current = current.Parent
 					end
