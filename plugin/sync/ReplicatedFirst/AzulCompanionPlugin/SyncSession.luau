@@ -48,7 +48,6 @@ export type SyncSession = {
 	pendingDeletes: { [string]: boolean },
 	batchingEnabled: boolean,
 	batchFlushToken: number,
-	batchAccumulator: number,
 	serviceSet: { [string]: boolean },
 	listenerAttachedInstances: { [Instance]: boolean },
 	handshakeComplete: boolean,
@@ -82,8 +81,6 @@ local PUSH_CONFIG_PATH = {
 	"Config",
 }
 
--- Legacy! Does not get used after initial snapshot!
-local INITIAL_BATCH_INTERVAL = 0.2 -- Seconds between outbound batch flushes
 local DISCONNECT_TIMEOUT = 45 -- Seconds to wait for the Daemon to pack & disconnect; longer than its own 30s pack timeout
 
 --- Daemon and plugin only have to agree on major.minor; patch releases stay compatible.
@@ -137,7 +134,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.batchingEnabled = false
 	self.batchFlushToken = 0
-	self.batchAccumulator = 0
 	self.serviceSet = {}
 	self.listenerAttachedInstances = {}
 	self.handshakeComplete = false
@@ -606,11 +602,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					)}) - stopping sync since "pack" is one-shot.`
 				)
 				self:stopSync()
+				return
 			end
 
 			self.batchingEnabled = true
 			self.batchFlushToken += 1
-			self.batchAccumulator = 0
+			-- Sends the edits made while the snapshot was being built
+			flushOutboundQueues()
 		end
 	end
 
@@ -1161,27 +1159,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			return
 		end
 
-		local heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
-			if self.syncEnabled then
-				local now = os.time()
-				if now - self.lastHeartbeat > safeGetNumber(self.config.HEARTBEAT_INTERVAL, 30) then
-					if not sendMessage("ping", {}) then
-						warn("[Azul]: Lost connection to daemon")
-						self:stopSync()
-						return
-					end
-					self.lastHeartbeat = now
-				end
+		local heartbeatConnection = RunService.Heartbeat:Connect(function()
+			if not self.syncEnabled then return end
 
-				if self.batchingEnabled then
-					-- Batch flush uses an idle timer; heartbeat just keeps the client alive
-				else
-					self.batchAccumulator += dt
-					if self.batchAccumulator >= INITIAL_BATCH_INTERVAL then
-						self.batchAccumulator -= INITIAL_BATCH_INTERVAL
-						flushOutboundQueues()
-					end
+			local now = os.time()
+			if now - self.lastHeartbeat > safeGetNumber(self.config.HEARTBEAT_INTERVAL, 30) then
+				if not sendMessage("ping", {}) then
+					warn("[Azul]: Lost connection to daemon")
+					self:stopSync()
+					return
 				end
+				self.lastHeartbeat = now
 			end
 		end)
 		table.insert(self.connections, heartbeatConnection)
@@ -1232,7 +1220,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		self.trackedInstances = {}
 		self.guidMap = {}
-		self.batchAccumulator = 0
 		table.clear(self.listenerAttachedInstances)
 		table.clear(self.pendingInstanceUpdates)
 		table.clear(self.pendingScriptChanges)
