@@ -23,6 +23,7 @@ import {
   findNodeForFilepath,
   loadSourcemapPropertyIndex,
 } from "./sourcemap/propertyLoader.js";
+import { reconcileWithFilesystem } from "./sourcemap/reconcileFilesystem.js";
 import {
   findChildPackageDirs,
   findPackageFile,
@@ -427,6 +428,15 @@ export class PushCommand {
         log.warn(
           `Could not derive sourcemap subtree for ${sourcePath}; falling back to filesystem snapshot.`,
         );
+      } else {
+        const fromFilesystem = await this.buildPushInstancesFromFilesystem(
+          scriptFile,
+          childDir,
+          containerPath,
+        );
+        if (fromFilesystem) {
+          instances = reconcileWithFilesystem(instances, fromFilesystem);
+        }
       }
     }
 
