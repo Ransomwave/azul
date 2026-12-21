@@ -400,14 +400,9 @@ function AzulService.applySnapshotInstances(
 	local function stripMeshId(properties: { [string]: any }?): { [string]: any }?
 		if type(properties) ~= "table" then return nil end
 		local filtered = {}
-		local hasValues = false
 		for key, value in properties do
-			if key ~= "MeshId" and key ~= "MeshContent" then
-				filtered[key] = value
-				hasValues = true
-			end
+			if key ~= "MeshId" and key ~= "MeshContent" then filtered[key] = value end
 		end
-		if not hasValues then return {} end
 		return filtered
 	end
 
@@ -595,7 +590,6 @@ function AzulService.applySnapshotInstances(
 			if item.className == "MeshPart" then
 				local meshData = getMeshData(item.properties)
 				if meshData then
-					local content = Content.fromUri(meshData.meshId)
 					local okMesh, meshResult = pcall(
 						function()
 							return InsertService:CreateMeshPartAsync(

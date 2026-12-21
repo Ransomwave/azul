@@ -822,8 +822,6 @@ end
 	@return { string } - Tag names applied to the instance
 ]=]
 function Serializer.collectSerializedTags(instance: Instance): { string }
-	if not CollectionService then return {} end
-
 	local ok, tags = pcall(function() return CollectionService:GetTags(instance) end)
 
 	if not ok or type(tags) ~= "table" then return {} end
@@ -839,7 +837,7 @@ end
 	@param tags table? - Tag names to apply
 ]=]
 function Serializer.applySerializedTags(instance: Instance, tags: { string }?)
-	if type(tags) ~= "table" or not CollectionService then return end
+	if type(tags) ~= "table" then return end
 
 	local existingTagSet: { [string]: boolean } = {}
 	local okExisting, existing = pcall(function() return CollectionService:GetTags(instance) end)

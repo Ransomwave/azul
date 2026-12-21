@@ -403,10 +403,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	local function onInstanceRemoved(instance)
 		if self.suppressOutbound then return end
-		if not self.trackedInstances[instance] then return end
-
 		local guid = self.trackedInstances[instance]
-		if not guid then guid = instance:GetDebugId(0) end
 		if not guid then return end
 
 		self.trackedInstances[instance] = nil
