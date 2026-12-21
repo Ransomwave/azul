@@ -23,6 +23,19 @@ local Serializer = require("./Serializer")
 local SettingsStore = require("./SettingsStore")
 local WebSocketClient = require("./WebSocketClient")
 
+type ScriptChangePayload = {
+	guid: string,
+	path: { string },
+	className: string,
+	source: string,
+}
+
+--- A Studio script edit waiting out its debounce before it's sent
+type PendingScriptChange = {
+	payload: ScriptChangePayload,
+	ready: boolean,
+}
+
 export type SyncSession = {
 	-- Constructor fields
 	plugin: Plugin,
@@ -42,9 +55,7 @@ export type SyncSession = {
 	connections: { RBXScriptConnection },
 	suppressOutbound: boolean,
 	pendingInstanceUpdates: { [string]: any },
-	pendingScriptChanges: { [string]: any },
-	pendingScriptChangeReady: { [string]: boolean },
-	scriptChangeDebounceTokenByGuid: { [string]: number },
+	pendingScriptChanges: { [string]: PendingScriptChange },
 	pendingDeletes: { [string]: boolean },
 	batchingEnabled: boolean,
 	batchFlushToken: number,
@@ -128,8 +139,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.pendingInstanceUpdates = {}
 	self.pendingScriptChanges = {}
-	self.pendingScriptChangeReady = {}
-	self.scriptChangeDebounceTokenByGuid = {}
 	self.pendingDeletes = {}
 
 	self.batchingEnabled = false
@@ -190,20 +199,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			})
 		end
 
-		for _, payload in pairs(self.pendingScriptChanges) do
-			if self.pendingScriptChangeReady[payload.guid] == true then
+		for guid, pending in self.pendingScriptChanges do
+			if pending.ready then
 				table.insert(messages, {
 					type = "scriptChanged",
-					data = {
-						guid = payload.guid,
-						path = payload.path,
-						className = payload.className,
-						source = payload.source,
-					},
+					data = pending.payload,
 				})
-				self.pendingScriptChanges[payload.guid] = nil
-				self.pendingScriptChangeReady[payload.guid] = nil
-				self.scriptChangeDebounceTokenByGuid[payload.guid] = nil
+				self.pendingScriptChanges[guid] = nil
 			end
 		end
 
@@ -257,32 +259,24 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		scheduleBatchFlush()
 	end
 
-	local function queueScriptChange(payload)
+	local function queueScriptChange(payload: ScriptChangePayload)
 		if self.suppressOutbound or not self.syncEnabled then return end
-		if not payload or not payload.guid then return end
 
-		self.pendingScriptChangeReady[payload.guid] = false
-		self.pendingScriptChanges[payload.guid] = payload
-
-		local token = (self.scriptChangeDebounceTokenByGuid[payload.guid] or 0) + 1
-		self.scriptChangeDebounceTokenByGuid[payload.guid] = token
+		local pending: PendingScriptChange = { payload = payload, ready = false }
+		self.pendingScriptChanges[payload.guid] = pending
 
 		task.delay(safeGetNumber(self.config.SCRIPT_CHANGE_DEBOUNCE, 0.35), function()
 			if not self.syncEnabled or self.suppressOutbound then return end
-			if self.scriptChangeDebounceTokenByGuid[payload.guid] ~= token then return end
-			if not self.pendingScriptChanges[payload.guid] then return end
+			-- A newer edit or a daemon patch replaced this change while it waited
+			if self.pendingScriptChanges[payload.guid] ~= pending then return end
 
-			self.pendingScriptChangeReady[payload.guid] = true
+			pending.ready = true
 			scheduleBatchFlush()
 		end)
 	end
 
 	--- Drops a Studio edit still waiting out its debounce, for a source from the daemon that is newer than it
-	local function discardPendingScriptChange(guid: string)
-		self.pendingScriptChanges[guid] = nil
-		self.pendingScriptChangeReady[guid] = nil
-		self.scriptChangeDebounceTokenByGuid[guid] = (self.scriptChangeDebounceTokenByGuid[guid] or 0) + 1
-	end
+	local function discardPendingScriptChange(guid: string) self.pendingScriptChanges[guid] = nil end
 
 	local function queueDeletion(guid: string)
 		if self.suppressOutbound or not self.syncEnabled then return end
@@ -1223,8 +1217,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		table.clear(self.listenerAttachedInstances)
 		table.clear(self.pendingInstanceUpdates)
 		table.clear(self.pendingScriptChanges)
-		table.clear(self.pendingScriptChangeReady)
-		table.clear(self.scriptChangeDebounceTokenByGuid)
 		table.clear(self.pendingDeletes)
 		table.clear(self.patchedSources)
 
