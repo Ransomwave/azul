@@ -12,7 +12,7 @@
 - Fix: Packing leaves out where the Studio camera is looking, so moving around the editor no longer changes the packed sourcemap.
 - Fix: `azul --help` and other quick commands no longer crash on exit on Windows with Node 25 after checking for updates.
 - Fix: The warning for running Azul from inside the sync folder now shows up with the default `syncDir`, and no longer fires for folders that only start with its name (e.g. `syncthing`).
-- Fix: `azul push --from-sourcemap` now pushes script files that aren't in the sourcemap yet, instead of quietly leaving them out. Scripts whose file was deleted are no longer pushed as empty scripts: they're left out, or pushed as Folders if they have children.
+- Fix: `azul push` and `azul build` from a sourcemap now include script files that aren't in the sourcemap yet, instead of quietly leaving them out. Scripts whose file was deleted are no longer sent as empty scripts: they're left out, or sent as Folders if they have children.
 - Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
 
 ### Plugin
