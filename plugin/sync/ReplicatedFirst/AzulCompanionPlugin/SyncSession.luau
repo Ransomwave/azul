@@ -17,6 +17,7 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 -- Modules
 local AzulService = require("./AzulService")
 local Enums = require("./Enums")
+local InstancePathUtils = require("./InstancePathUtils")
 local Logger = require("./Logger")
 local Serializer = require("./Serializer")
 local SettingsStore = require("./SettingsStore")
@@ -345,7 +346,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 		self.patchedSources[guid] = nil
 
-		local path = AzulService.getInstancePath(changedScript)
+		local path = InstancePathUtils.getInstancePath(changedScript)
 		if not path then return end
 
 		queueScriptChange({
@@ -758,30 +759,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 			if type(message.guid) == "string" and message.guid ~= "" then targetInst = self.guidMap[message.guid] end
 
+			-- Deletes by path only when the whole path resolves, so a stale path never destroys an ancestor
 			if not targetInst and type(message.path) == "table" and #message.path > 0 then
-				local current: Instance = game
-				local resolvedFully = true
-				for index, segment in ipairs(message.path) do
-					if type(segment) ~= "string" then
-						resolvedFully = false
-						break
-					end
-					local nextNode: Instance? = nil
-					if index == 1 then
-						local okService, service = pcall(function() return game:GetService(segment) end)
-						if okService and service then nextNode = service end
-					end
-					if not nextNode then nextNode = current:FindFirstChild(segment) end
-					if not nextNode then
-						resolvedFully = false
-						break
-					end
-					current = nextNode
-				end
-				-- Only delete when the ENTIRE path resolves to the intended leaf.
-				-- If the leaf is gone (e.g. a rename produced a stale delete-by-path),
-				-- we must NOT fall back to destroying the nearest ancestor folder.
-				if resolvedFully and current ~= game then targetInst = current end
+				targetInst = InstancePathUtils.findInstanceByPath(message.path)
 			end
 
 			if targetInst and not AzulService.isProtectedRobloxContainer(targetInst) then

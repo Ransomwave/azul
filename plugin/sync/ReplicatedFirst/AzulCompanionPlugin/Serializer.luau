@@ -19,6 +19,7 @@ local HttpService = game:GetService("HttpService")
 local rbxDom = require("./Vendor/rbx_dom_lua")
 local database = require("./Vendor/rbx_dom_lua/database")
 local Config = require("./Config")
+local InstancePathUtils = require("./InstancePathUtils")
 
 local EncodedValue = rbxDom.EncodedValue
 
@@ -88,7 +89,6 @@ export type SerializeOptions = {
 ]=]
 export type DeserializeOptions = {
 	resolveInstanceByGuid: ((string) -> Instance?)?,
-	resolveInstanceByPath: (({ string }) -> Instance?)?,
 }
 
 local serializingDescriptorsByClass: { [string]: { [string]: PropertyDescriptor } } = {}
@@ -99,49 +99,6 @@ local defaultsByClass: { [string]: { [string]: any } } = {}
 local function debugPrint(...)
 	if Config.SILENT_MODE or not Config.DEBUG_MODE then return end
 	print(`[🐛 {script}]:`, ...)
-end
-
---[=[
-	Builds the path from the DataModel down to an instance.
-	@param instance Instance - The instance to locate
-	@return { string }? - Path segments, or nil when the instance is not parented
-	under the DataModel
-]=]
-local function getInstancePathSegments(instance: Instance): { string }?
-	local path = {}
-	local current: Instance? = instance
-
-	while current and current ~= game do
-		table.insert(path, 1, current.Name)
-		current = current.Parent
-	end
-
-	if current ~= game then return nil end
-	return path
-end
-
---[=[
-	Walks a path from the DataModel down to an instance. The first segment is
-	resolved as a service so that unloaded services are created rather than missed.
-	@param pathSegments { string } - Path segments to follow
-	@return Instance? - The instance at that path, or nil when any segment is missing
-]=]
-local function findInstanceByPath(pathSegments: { string }): Instance?
-	local current: Instance = game
-	for index, segment in pathSegments do
-		local nextNode: Instance? = nil
-
-		if index == 1 then
-			local ok, service = pcall(function() return game:GetService(segment :: any) end)
-			if ok and service then nextNode = service end
-		end
-
-		if not nextNode then nextNode = current:FindFirstChild(segment) end
-		if not nextNode then return nil end
-		current = nextNode
-	end
-
-	return current
 end
 
 --[=[
@@ -303,7 +260,7 @@ local function encodeInstanceRef(instance: Instance, options: SerializeOptions?)
 		if ok and type(debugId) == "string" and debugId ~= "" then guid = debugId end
 	end
 
-	if not path then path = getInstancePathSegments(instance) end
+	if not path then path = InstancePathUtils.getInstancePath(instance) end
 
 	return { [REF_TYPE] = { guid = guid, path = path } }
 end
@@ -325,15 +282,7 @@ local function resolveInstanceRef(payload: any, options: DeserializeOptions?): I
 		if resolved then return resolved end
 	end
 
-	if path then
-		if options and options.resolveInstanceByPath then
-			local resolved = options.resolveInstanceByPath(path)
-			if resolved then return resolved end
-		end
-
-		local resolved = findInstanceByPath(path)
-		if resolved then return resolved end
-	end
+	if path then return InstancePathUtils.findInstanceByPath(path) end
 
 	return nil
 end

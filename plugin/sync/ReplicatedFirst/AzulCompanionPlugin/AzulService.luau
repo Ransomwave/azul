@@ -8,6 +8,7 @@ local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 
 -- Modules
+local InstancePathUtils = require("./InstancePathUtils")
 local Serializer = require("./Serializer")
 local Config = require("./Config")
 local Enums = require("./Enums")
@@ -215,22 +216,6 @@ function AzulService.getOrCreateGUID(
 	return guid
 end
 
---- Utility: Get instance path
-function AzulService.getInstancePath(instance: Instance): { string }?
-	local path = {}
-	local current: Instance? = instance
-
-	while current and current ~= game do
-		table.insert(path, 1, current.Name)
-		current = current.Parent
-	end
-
-	-- If current became nil, the instance is no longer under DataModel
-	if current ~= game then return nil end
-
-	return path
-end
-
 --- Convert instance to data format
 function AzulService.instanceToData(
 	instance,
@@ -240,7 +225,7 @@ function AzulService.instanceToData(
 	options: { includeProperties: boolean? }?
 ): { [string]: any }?
 	local guid = AzulService.getOrCreateGUID(instance, trackedInstances, guidMap, usedGuids)
-	local path = AzulService.getInstancePath(instance)
+	local path = InstancePathUtils.getInstancePath(instance)
 	if not path then return nil end
 
 	local parentGuid: string? = nil
@@ -267,7 +252,7 @@ function AzulService.instanceToData(
 	if options and options.includeProperties then
 		local properties = Serializer.collectSerializedProperties(instance, {
 			getInstanceRefData = function(referenceInstance: Instance)
-				local referencePath = AzulService.getInstancePath(referenceInstance)
+				local referencePath = InstancePathUtils.getInstancePath(referenceInstance)
 				if not referencePath then return nil end
 
 				local referenceGuid =
@@ -508,24 +493,6 @@ function AzulService.applySnapshotInstances(
 	local updated = 0
 	local fallbackMatchCount = 0
 
-	local function findInstanceByPath(pathSegments: { string }): Instance?
-		local current: Instance = game
-		for index, segment in pathSegments do
-			local nextNode: Instance? = nil
-
-			if index == 1 then
-				local okService, service = pcall(function() return game:GetService(segment) end)
-				if okService and service then nextNode = service end
-			end
-
-			if not nextNode then nextNode = current:FindFirstChild(segment) end
-			if not nextNode then return nil end
-			current = nextNode
-		end
-
-		return current
-	end
-
 	local function applyItem(item: InstanceData)
 		debugPrint(
 			`Processing snapshot instance "{item.name}" ({item.className}) with path {table.concat(item.path, "/")}`
@@ -733,9 +700,6 @@ function AzulService.applySnapshotInstances(
 		local ok, err: string? = pcall(function()
 			Serializer.applySerializedProperties(pending.instance, pending.properties, {
 				resolveInstanceByGuid = function(guid: string): Instance? return resolvedInstancesByGuid[guid] end,
-				resolveInstanceByPath = function(pathSegments: { string }): Instance?
-					return findInstanceByPath(pathSegments)
-				end,
 			})
 		end)
 		if not ok then
@@ -754,18 +718,7 @@ end
 
 --- Find the push config ModuleScript
 function AzulService.findPushConfigModule(pushConfigPath: { string }): ModuleScript?
-	local current: Instance = game
-	for index, segment in pushConfigPath do
-		if index == 1 then
-			local ok, service = pcall(function() return game:GetService(segment) end)
-			if not ok or not service then return nil end
-			current = service
-		else
-			local nextNode = current:FindFirstChild(segment)
-			if not nextNode then return nil end
-			current = nextNode
-		end
-	end
+	local current = InstancePathUtils.findInstanceByPath(pushConfigPath)
 
 	if current and current:IsA("ModuleScript") then return current :: ModuleScript end
 
