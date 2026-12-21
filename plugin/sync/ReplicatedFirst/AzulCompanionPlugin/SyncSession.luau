@@ -674,6 +674,38 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		return instance, nil
 	end
 
+	local function trackAppliedInstances(appliedGuidMap: { [string]: Instance })
+		for guid, instance in appliedGuidMap do
+			self.guidMap[guid] = instance
+			self.trackedInstances[instance] = guid
+			attachListeners(instance)
+		end
+	end
+
+	--- Applies a one-shot build or push from the daemon, then ends the session
+	local function applyDaemonSnapshot(kind: string, progressText: string, apply: () -> ())
+		implicitHandshake()
+		self:infoPrint(`Applying {kind} snapshot from daemon`)
+		self:notify(progressText)
+		-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
+		setOutboundSuppressed(true)
+		-- Yield a frame so the notification renders before the apply blocks the thread
+		task.wait()
+
+		local ok, err: string? = pcall(apply)
+
+		setOutboundSuppressed(false)
+		if not ok then
+			warn(`[Azul]: Error applying {kind} snapshot:`, err)
+			self:notify(`Failed to apply {kind} snapshot. Check the Output for details.`, 10)
+		end
+
+		local snapshotClient = self.wsClient
+		task.delay(0.5, function()
+			if self.wsClient == snapshotClient then self:stopSync() end
+		end)
+	end
+
 	local function processMessage(message)
 		self:debugPrint("Processing message type:", message.type)
 
@@ -865,47 +897,16 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 			sendFullSnapshot(message.options)
 		elseif message.type == "buildSnapshot" then
-			implicitHandshake()
-			self:infoPrint("Applying build snapshot from daemon")
-			self:notify("Applying build...")
-			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
-			setOutboundSuppressed(true)
-			-- Yield a frame so the notification renders before the apply blocks the thread
-			task.wait()
-
-			local ok, err = pcall(function()
+			applyDaemonSnapshot("build", "Applying build...", function()
 				if message.destructive == true then wipeBuildRoots(message.data or {}) end
 
 				local created, updated, appliedGuidMap = AzulService.applySnapshotInstances(message.data)
-				for guid, instance in pairs(appliedGuidMap) do
-					self.guidMap[guid] = instance
-					self.trackedInstances[instance] = guid
-					attachListeners(instance)
-				end
+				trackAppliedInstances(appliedGuidMap)
 				self:infoPrint(`Build snapshot applied ({created} created, {updated} updated)`)
 				self:notify(`Build applied ({created} created, {updated} updated)`)
 			end)
-
-			setOutboundSuppressed(false)
-			if not ok then
-				warn("[Azul]: Error applying build snapshot: ", err)
-				self:notify("Failed to apply build snapshot. Check the Output for details.", 10)
-			end
-
-			local snapshotClient = self.wsClient
-			task.delay(0.5, function()
-				if self.wsClient == snapshotClient then self:stopSync() end
-			end)
 		elseif message.type == "pushSnapshot" then
-			implicitHandshake()
-			self:infoPrint("Applying push snapshot from daemon")
-			self:notify("Pushing...")
-			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
-			setOutboundSuppressed(true)
-			-- Yield a frame so the notification renders before the apply blocks the thread
-			task.wait()
-
-			local ok, err = pcall(function()
+			applyDaemonSnapshot("push", "Pushing...", function()
 				for _, mapping in ipairs(message.mappings or {}) do
 					local destination = mapping.destination or {}
 					if #destination == 0 then
@@ -943,11 +944,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 					local created, updated, appliedGuidMap =
 						AzulService.applySnapshotInstances(instances, mapping.destination)
-					for guid, instance in pairs(appliedGuidMap) do
-						self.guidMap[guid] = instance
-						self.trackedInstances[instance] = guid
-						attachListeners(instance)
-					end
+					trackAppliedInstances(appliedGuidMap)
 					self:infoPrint(
 						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
 					)
@@ -955,17 +952,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
 					)
 				end
-			end)
-
-			setOutboundSuppressed(false)
-			if not ok then
-				warn("[Azul]: Error applying push snapshot", err)
-				self:notify("Failed to apply push snapshot. Check the Output for details.", 10)
-			end
-
-			local snapshotClient = self.wsClient
-			task.delay(0.5, function()
-				if self.wsClient == snapshotClient then self:stopSync() end
 			end)
 		elseif message.type == "requestPushConfig" then
 			sendDaemonConfig(true)
