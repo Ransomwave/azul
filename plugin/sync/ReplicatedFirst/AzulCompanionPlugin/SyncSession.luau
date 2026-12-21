@@ -938,11 +938,30 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 						)}`
 					)
 
-					local targetContainer = AzulService.getOrCreatePath(destination)
+					-- The snapshot defines the destination itself when its source has an init script
+					local instances: { AzulService.InstanceData } = mapping.instances or {}
+					local destinationRoot: AzulService.InstanceData? = nil
+					for _, item in instances do
+						if
+							#item.path == #destination
+							and table.concat(item.path, "\0") == table.concat(destination, "\0")
+						then
+							destinationRoot = item
+							break
+						end
+					end
+
+					local targetContainer = if destinationRoot and #destination >= 2
+						then AzulService.getOrCreateDestinationRoot(
+							destination,
+							destinationRoot.className,
+							mapping.destructive == true
+						)
+						else AzulService.getOrCreatePath(destination)
 					if mapping.destructive then wipeChildren(targetContainer) end
 
 					local created, updated, appliedGuidMap =
-						AzulService.applySnapshotInstances(mapping.instances or {}, mapping.destination)
+						AzulService.applySnapshotInstances(instances, mapping.destination)
 					for guid, instance in pairs(appliedGuidMap) do
 						self.guidMap[guid] = instance
 						self.trackedInstances[instance] = guid

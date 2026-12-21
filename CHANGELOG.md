@@ -18,6 +18,7 @@
 
 - Fix: Packing no longer collects `FormFactor`, which Roblox ignores when set from a script, so building and packing the default Baseplate no longer changes its packed sourcemap.
 - Fix: Script edits made right after connecting are no longer missed.
+- Fix: Pushing a source with an init script to a destination that doesn't exist yet no longer creates an extra Folder next to the script. (#97)
 
 ## [2.6.0]
 
