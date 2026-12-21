@@ -26,7 +26,8 @@ end
 	@return boolean - True if the instance is a Script, LocalScript, or ModuleScript
 ]=]
 function AzulService.isScript(instance)
-	return instance:IsA("Script") or instance:IsA("LocalScript") or instance:IsA("ModuleScript")
+	-- LocalScript inherits from Script
+	return instance:IsA("Script") or instance:IsA("ModuleScript")
 end
 
 function AzulService.isScriptClass(className)
@@ -439,10 +440,7 @@ function AzulService.applySnapshotInstances(
 		pathSegments: { string },
 		lockedContainerParentsMap: { [string]: string }
 	): ({ string }, string?)
-		local adjustedPath = {}
-		for i, segment in pathSegments do
-			adjustedPath[i] = segment
-		end
+		local adjustedPath = table.clone(pathSegments)
 
 		local protectedContainerName: string? = nil
 		local first = adjustedPath[1]

@@ -288,28 +288,14 @@ local function resolveInstanceRef(payload: any, options: DeserializeOptions?): I
 end
 
 --[=[
-	Finds an enum item by its numeric value.
-	@param enumItems { any } - Items from Enum.X:GetEnumItems()
-	@param value number - The value to match
+	Finds an enum item by its numeric value or its name.
+	@param enum Enum - The enum to search
+	@param value any - The value or name to match
 	@return any - The matching EnumItem, or nil
 ]=]
-local function enumItemFromNumber(enumItems: { any }, value: number): any
-	for _, item in enumItems do
-		if item.Value == value then return item end
-	end
-	return nil
-end
-
---[=[
-	Finds an enum item by its name.
-	@param enumItems { any } - Items from Enum.X:GetEnumItems()
-	@param name string - The name to match
-	@return any - The matching EnumItem, or nil
-]=]
-local function enumItemFromName(enumItems: { any }, name: string): any
-	for _, item in enumItems do
-		if item.Name == name then return item end
-	end
+local function enumItemFromValueOrName(enum: Enum, value: any): any
+	if type(value) == "number" then return enum:FromValue(value) end
+	if type(value) == "string" then return enum:FromName(value) end
 	return nil
 end
 
@@ -437,9 +423,7 @@ local function decodeLegacyValue(value: any, options: DeserializeOptions?): any
 		if type(enumName) ~= "string" then return nil end
 		local enum = (Enum :: any)[enumName]
 		if not enum then return nil end
-		if type(payload.value) == "string" then return enum[payload.value] end
-		if type(payload.value) == "number" then return enumItemFromNumber(enum:GetEnumItems(), payload.value) end
-		return nil
+		return enumItemFromValueOrName(enum, payload.value)
 	end
 	if valueType == "NumberRange" then
 		if type(payload) == "table" then return NumberRange.new(payload.min, payload.max) end
@@ -476,24 +460,8 @@ local function decodeLegacyValue(value: any, options: DeserializeOptions?): any
 	end
 	if valueType == "Font" then
 		local source = if type(payload) == "table" then payload else record
-		local weight = Enum.FontWeight.Regular
-		local style = Enum.FontStyle.Normal
-
-		if type(source.weight) == "number" then
-			local matched = enumItemFromNumber(Enum.FontWeight:GetEnumItems(), source.weight)
-			if matched then weight = matched end
-		elseif type(source.weight) == "string" then
-			local matched = enumItemFromName(Enum.FontWeight:GetEnumItems(), source.weight)
-			if matched then weight = matched end
-		end
-
-		if type(source.style) == "number" then
-			local matched = enumItemFromNumber(Enum.FontStyle:GetEnumItems(), source.style)
-			if matched then style = matched end
-		elseif type(source.style) == "string" then
-			local matched = enumItemFromName(Enum.FontStyle:GetEnumItems(), source.style)
-			if matched then style = matched end
-		end
+		local weight = enumItemFromValueOrName(Enum.FontWeight, source.weight) or Enum.FontWeight.Regular
+		local style = enumItemFromValueOrName(Enum.FontStyle, source.style) or Enum.FontStyle.Normal
 
 		return Font.new(source.family, weight, style)
 	end
