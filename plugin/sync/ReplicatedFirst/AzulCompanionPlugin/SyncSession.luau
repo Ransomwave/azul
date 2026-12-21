@@ -425,8 +425,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		queueDeletion(guid)
 	end
 
-	local function attachListeners(instance)
-		if not shouldIncludeInSnapshot(instance) then return end
+	--- Connects the change listeners of an instance that already passed `shouldIncludeInSnapshot`
+	local function attachListenersToIncluded(instance)
 		if self.listenerAttachedInstances[instance] then return end
 		self.listenerAttachedInstances[instance] = true
 
@@ -464,6 +464,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 	end
 
+	local function attachListeners(instance)
+		if shouldIncludeInSnapshot(instance) then attachListenersToIncluded(instance) end
+	end
+
 	local function onInstanceAdded(instance: Instance)
 		if self.suppressOutbound then return end
 		if not shouldIncludeInSnapshot(instance) then return end
@@ -473,7 +477,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		-- A reparent through nil fires Removing then Added in one batch; the re-add cancels the queued delete
 		self.pendingDeletes[data.guid] = nil
 		sendInstanceUpdateDedup(instance)
-		attachListeners(instance)
+		attachListenersToIncluded(instance)
 	end
 
 	local function sendFullSnapshot(options: { includeProperties: boolean, scriptsAndDescendantsOnly: boolean }?)
@@ -533,7 +537,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					or includeAncestorsOfScripts[instance] == true
 			end
 
-			if shouldIncludeInSnapshot(instance) and includeByMode then
+			-- Queued instances already passed shouldIncludeInSnapshot
+			if includeByMode then
 				local data = AzulService.instanceToData(instance, self.trackedInstances, self.guidMap, self.usedGuids, {
 					includeProperties = includeProperties,
 				})
@@ -543,7 +548,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					self.trackedInstances[instance] = data.guid
 					self.guidMap[data.guid] = instance
 					-- Attached before the snapshot is sent, so edits right after the daemon syncs aren't missed
-					if isLiveSync then attachListeners(instance) end
+					if isLiveSync then attachListenersToIncluded(instance) end
 
 					if AzulService.isScript(instance) then
 						scriptCount += 1
