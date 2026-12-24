@@ -13,6 +13,9 @@
 - Fix: `azul --help` and other quick commands no longer crash on exit on Windows with Node 25 after checking for updates.
 - Fix: The warning for running Azul from inside the sync folder now shows up with the default `syncDir`, and no longer fires for folders that only start with its name (e.g. `syncthing`).
 - Fix: `azul push` and `azul build` from a sourcemap now include script files that aren't in the sourcemap yet, instead of quietly leaving them out. Scripts whose file was deleted are no longer sent as empty scripts: they're left out, or sent as Folders if they have children.
+- Fix: Packing orders same-named siblings by their contents, so they no longer swap places between packs.
+- Change: Instance references in packed sourcemaps use IDs based on the instance (e.g. `ref-3fa9c1d2e4b7`) instead of a counter, so adding or removing one no longer changes unrelated ones. Existing packed sourcemaps change once the next time they're packed.
+- Change: Same-named siblings in a packed sourcemap no longer follow Studio's order. Building into a place that already has them can mix up their contents, so use `azul build --destructive` there, which wipes the place first.
 - Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
 
 ### Plugin

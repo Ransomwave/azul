@@ -202,15 +202,89 @@ test("buildPackedSourcemap gives only Ref targets a session-independent ID", () 
   };
 
   const packed = pack(100);
-  const [firstPart, secondPart, weld] = packed.children[0].children!;
-  assert.strictEqual(firstPart.guid, undefined);
-  assert.strictEqual(secondPart.guid, "ref-1");
+  const [weld] = packed.children[0].children!.filter(
+    (node) => node.className === "Weld",
+  );
+  const refIds = packed.children[0]
+    .children!.map((node) => node.guid)
+    .filter((guid) => guid !== undefined);
+  assert.strictEqual(refIds.length, 1);
+  assert.match(refIds[0], /^ref-[0-9a-f]{12}$/);
   assert.strictEqual(weld.guid, undefined);
   assert.deepStrictEqual(weld.properties, {
-    Part0: { Ref: { path: ["Workspace", "Part"], guid: "ref-1" } },
+    Part0: { Ref: { path: ["Workspace", "Part"], guid: refIds[0] } },
     Part1: { Ref: { path: ["Lighting", "Sky"] } },
   });
   assert.deepStrictEqual(pack(5000), packed);
+});
+
+/** A model of same-named parts, with a weld from each `weldedTo` index to the first part. */
+function weldedParts(weldedTo: number[]) {
+  const partPath = ["Workspace", "Part"];
+  const partRef = (index: number) => ({
+    Ref: { guid: `part${index}`, path: partPath },
+  });
+  return [
+    {
+      guid: "ws",
+      className: "Workspace",
+      name: "Workspace",
+      path: ["Workspace"],
+    },
+    // Parts 2 and 3 only differ in their children, and 4 and 5 are exact copies
+    ...[0, 1, 2, 2, 4, 4].map((size, index) => ({
+      guid: `part${index}`,
+      className: "Part",
+      name: "Part",
+      path: partPath,
+      parentGuid: "ws",
+      properties: { Size: { Float32: size } },
+    })),
+    {
+      guid: "decal",
+      className: "Decal",
+      name: "Decal",
+      path: [...partPath, "Decal"],
+      parentGuid: "part3",
+    },
+    ...weldedTo.map((index) => ({
+      guid: `weld${index}`,
+      className: "Weld",
+      name: `Weld${index}`,
+      path: ["Workspace", `Weld${index}`],
+      parentGuid: "ws",
+      properties: { Part0: partRef(0), Part1: partRef(index) },
+    })),
+  ];
+}
+
+const packChildren = (snapshot: ReturnType<typeof weldedParts>) =>
+  buildPackedSourcemap(snapshot, { resolveScriptPath: () => undefined })
+    .sourcemap.children;
+
+test("buildPackedSourcemap ignores the order Studio sends same-named siblings in", () => {
+  const snapshot = weldedParts([1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(
+    packChildren([...snapshot].reverse()),
+    packChildren(snapshot),
+  );
+});
+
+test("buildPackedSourcemap gives every Ref target its own ID, even exact copies", () => {
+  const [workspace] = packChildren(weldedParts([1, 2, 3, 4, 5]));
+  const refIds = workspace.children!.flatMap((node) => node.guid ?? []);
+  assert.strictEqual(refIds.length, 6);
+  assert.strictEqual(new Set(refIds).size, 6);
+});
+
+test("buildPackedSourcemap keeps existing Ref IDs when another target is added", () => {
+  const weldsOf = (weldedTo: number[]) =>
+    packChildren(weldedParts(weldedTo))[0].children!.filter(
+      (node) => node.className === "Weld",
+    );
+  const [, weldBefore] = weldsOf([1, 4]);
+  const [, , weldAfter] = weldsOf([1, 2, 4]);
+  assert.deepStrictEqual(weldAfter, weldBefore);
 });
 
 test("buildPackedSourcemap leaves out where the editor camera is looking", () => {
