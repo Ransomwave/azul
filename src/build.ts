@@ -96,9 +96,13 @@ export class BuildCommand {
         }
       }
 
-      let fromFilesystem: InstanceData[];
+      // A place without scripts packs no files, so its sync folder may not exist
+      const needsSyncDir = built.some((instance) => instance.filePath);
+      let fromFilesystem: InstanceData[] = [];
       try {
-        fromFilesystem = await builder.build();
+        if (needsSyncDir || fs.existsSync(this.syncDir)) {
+          fromFilesystem = await builder.build();
+        }
       } catch (error) {
         log.error(`${error}`);
         return false;
