@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import https from "node:https";
+import { json } from "node:stream/consumers";
 import { dirname, join, resolve } from "path";
 import { log } from "./log.js";
 import { fileURLToPath } from "url";
@@ -33,7 +34,7 @@ function getJson(url: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = https.get(
       url,
-      { timeout: REGISTRY_TIMEOUT_MS },
+      { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) },
       (response) => {
         if (response.statusCode !== 200) {
           response.resume();
@@ -42,20 +43,8 @@ function getJson(url: string): Promise<unknown> {
           );
           return;
         }
-        let body = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk: string) => (body += chunk));
-        response.on("end", () => {
-          try {
-            resolve(JSON.parse(body));
-          } catch (error) {
-            reject(error);
-          }
-        });
+        json(response).then(resolve, reject);
       },
-    );
-    request.on("timeout", () =>
-      request.destroy(new Error("Request timed out")),
     );
     request.on("error", reject);
   });
