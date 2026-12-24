@@ -288,6 +288,13 @@
               ]
             },
             {
+              "name": "InstancePathUtils",
+              "className": "ModuleScript",
+              "filePaths": [
+                "sync/ReplicatedFirst/AzulCompanionPlugin/InstancePathUtils.luau"
+              ]
+            },
+            {
               "name": "Logger",
               "className": "ModuleScript",
               "filePaths": [
@@ -332,6 +339,27 @@
                                   ]
                                 },
                                 {
+                                  "name": "Spring",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Spring.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "Stopwatch",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Stopwatch.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "Tween",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Tween.luau"
+                                  ]
+                                },
+                                {
                                   "name": "getTweenDuration",
                                   "className": "ModuleScript",
                                   "filePaths": [
@@ -360,31 +388,10 @@
                                   ]
                                 },
                                 {
-                                  "name": "Spring",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Spring.luau"
-                                  ]
-                                },
-                                {
                                   "name": "springCoefficients",
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/springCoefficients.luau"
-                                  ]
-                                },
-                                {
-                                  "name": "Stopwatch",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Stopwatch.luau"
-                                  ]
-                                },
-                                {
-                                  "name": "Tween",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Animation/Tween.luau"
                                   ]
                                 },
                                 {
@@ -435,6 +442,13 @@
                               "className": "Folder",
                               "children": [
                                 {
+                                  "name": "Observer",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Graph/Observer.luau"
+                                  ]
+                                },
+                                {
                                   "name": "castToGraph",
                                   "className": "ModuleScript",
                                   "filePaths": [
@@ -461,13 +475,6 @@
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Graph/evaluate.luau"
                                   ]
-                                },
-                                {
-                                  "name": "Observer",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Graph/Observer.luau"
-                                  ]
                                 }
                               ]
                             },
@@ -475,13 +482,6 @@
                               "name": "Instances",
                               "className": "Folder",
                               "children": [
-                                {
-                                  "name": "applyInstanceProps",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Instances/applyInstanceProps.luau"
-                                  ]
-                                },
                                 {
                                   "name": "Attribute",
                                   "className": "ModuleScript",
@@ -518,13 +518,6 @@
                                   ]
                                 },
                                 {
-                                  "name": "defaultProps",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Instances/defaultProps.luau"
-                                  ]
-                                },
-                                {
                                   "name": "Hydrate",
                                   "className": "ModuleScript",
                                   "filePaths": [
@@ -557,6 +550,20 @@
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Instances/Out.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "applyInstanceProps",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Instances/applyInstanceProps.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "defaultProps",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Instances/defaultProps.luau"
                                   ]
                                 }
                               ]
@@ -649,17 +656,17 @@
                                   ]
                                 },
                                 {
-                                  "name": "scoped",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Memory/scoped.luau"
-                                  ]
-                                },
-                                {
                                   "name": "scopePool",
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Memory/scopePool.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "scoped",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Memory/scoped.luau"
                                   ]
                                 },
                                 {
@@ -682,13 +689,6 @@
                               "name": "State",
                               "className": "Folder",
                               "children": [
-                                {
-                                  "name": "castToState",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/State/castToState.luau"
-                                  ]
-                                },
                                 {
                                   "name": "Computed",
                                   "className": "ModuleScript",
@@ -741,6 +741,20 @@
                                   ]
                                 },
                                 {
+                                  "name": "Value",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/State/Value.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "castToState",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/State/castToState.luau"
+                                  ]
+                                },
+                                {
                                   "name": "peek",
                                   "className": "ModuleScript",
                                   "filePaths": [
@@ -752,13 +766,6 @@
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/State/updateAll.luau"
-                                  ]
-                                },
-                                {
-                                  "name": "Value",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/State/Value.luau"
                                   ]
                                 }
                               ]
@@ -779,6 +786,13 @@
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Utility/Contextual.luau"
+                                  ]
+                                },
+                                {
+                                  "name": "Safe",
+                                  "className": "ModuleScript",
+                                  "filePaths": [
+                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Utility/Safe.luau"
                                   ]
                                 },
                                 {
@@ -814,13 +828,6 @@
                                   "className": "ModuleScript",
                                   "filePaths": [
                                     "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Utility/nicknames.luau"
-                                  ]
-                                },
-                                {
-                                  "name": "Safe",
-                                  "className": "ModuleScript",
-                                  "filePaths": [
-                                    "sync/ReplicatedFirst/AzulCompanionPlugin/Packages/.ember/elttob_fusion/src/Utility/Safe.luau"
                                   ]
                                 },
                                 {
@@ -905,27 +912,6 @@
                   ],
                   "children": [
                     {
-                      "name": "base64",
-                      "className": "ModuleScript",
-                      "filePaths": [
-                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/base64.luau"
-                      ]
-                    },
-                    {
-                      "name": "customProperties",
-                      "className": "ModuleScript",
-                      "filePaths": [
-                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/customProperties.luau"
-                      ]
-                    },
-                    {
-                      "name": "database",
-                      "className": "ModuleScript",
-                      "filePaths": [
-                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/database.luau"
-                      ]
-                    },
-                    {
                       "name": "EncodedValue",
                       "className": "ModuleScript",
                       "filePaths": [
@@ -944,6 +930,27 @@
                       "className": "ModuleScript",
                       "filePaths": [
                         "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/PropertyDescriptor.luau"
+                      ]
+                    },
+                    {
+                      "name": "base64",
+                      "className": "ModuleScript",
+                      "filePaths": [
+                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/base64.luau"
+                      ]
+                    },
+                    {
+                      "name": "customProperties",
+                      "className": "ModuleScript",
+                      "filePaths": [
+                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/customProperties.luau"
+                      ]
+                    },
+                    {
+                      "name": "database",
+                      "className": "ModuleScript",
+                      "filePaths": [
+                        "sync/ReplicatedFirst/AzulCompanionPlugin/Vendor/rbx_dom_lua/database.luau"
                       ]
                     }
                   ]
@@ -964,7 +971,6 @@
   ],
   "_azul": {
     "packVersion": 2,
-    "packedAt": "2026-12-14T23:32:55.041Z",
     "mode": "all",
     "placeId": 132762411481199
   }
