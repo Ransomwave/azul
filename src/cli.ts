@@ -25,6 +25,7 @@ import {
 import { Command, InvalidArgumentError, Option } from "commander";
 import { getCurrentVersion, getLatestVersion } from "./util/versionUtils.js";
 import { prompt } from "./util/prompt.js";
+import { isInsideSyncDir } from "./util/syncDir.js";
 
 type GlobalOptions = {
   debug?: boolean;
@@ -219,16 +220,6 @@ async function runOpenStudio(options: OpenStudioOptions): Promise<void> {
   log.info(`Opening Roblox Studio on place ${placeId}...`);
 
   process.exit(0);
-}
-
-/** Whether `directory` is inside a project's sync folder, where Azul would nest another one. */
-function isInsideSyncDir(directory: string, syncDir: string): boolean {
-  for (let current = directory; ; current = dirname(current)) {
-    if (relative(current, resolve(dirname(current), syncDir)) === "") {
-      return true;
-    }
-    if (dirname(current) === current) return false;
-  }
 }
 
 /** Shared setup for commands that work on the local project. */
