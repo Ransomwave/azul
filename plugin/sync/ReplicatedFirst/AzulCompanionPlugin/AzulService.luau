@@ -1,6 +1,6 @@
 --!strict
 local AzulService = {}
-AzulService.VERSION = "2.6.0"
+AzulService.VERSION = "2.7.0"
 
 -- Services
 local ScriptEditorService = game:GetService("ScriptEditorService")
@@ -8,6 +8,7 @@ local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 
 -- Modules
+local InstancePathUtils = require("./InstancePathUtils")
 local Serializer = require("./Serializer")
 local Config = require("./Config")
 local Enums = require("./Enums")
@@ -25,7 +26,8 @@ end
 	@return boolean - True if the instance is a Script, LocalScript, or ModuleScript
 ]=]
 function AzulService.isScript(instance)
-	return instance:IsA("Script") or instance:IsA("LocalScript") or instance:IsA("ModuleScript")
+	-- LocalScript inherits from Script
+	return instance:IsA("Script") or instance:IsA("ModuleScript")
 end
 
 function AzulService.isScriptClass(className)
@@ -60,8 +62,9 @@ function AzulService.isExcluded(instance: Instance, serviceSet: { [string]: bool
 	if not instance then return true end
 
 	local fullName = instance:GetFullName()
-	for _, ancestorName in Config.EXCLUDED_PARENTS do
-		if fullName:find(ancestorName) then return true end
+	for _, excludedPath in Config.EXCLUDED_PARENTS do
+		local isUnderExcludedPath = fullName:sub(1, #excludedPath + 1) == `{excludedPath}.`
+		if fullName == excludedPath or isUnderExcludedPath then return true end
 	end
 
 	-- Walk up to the service
@@ -122,6 +125,57 @@ function AzulService.getOrCreatePath(pathSegments: { string }): Instance
 	return current
 end
 
+--[=[
+	Gets the instance at a push destination whose root the snapshot defines, as `className`. A same-named instance of
+	another class is replaced and its children move to the replacement. When `destructive`, other same-named siblings
+	are destroyed so the destination resolves to one instance.
+]=]
+function AzulService.getOrCreateDestinationRoot(
+	destination: { string },
+	className: string,
+	destructive: boolean
+): Instance
+	local parentPath = table.clone(destination)
+	local rootName = table.remove(parentPath) :: string
+	local parent = AzulService.getOrCreatePath(parentPath)
+
+	local root: Instance? = nil
+	local otherSiblings: { Instance } = {}
+	for _, child in parent:GetChildren() do
+		if child.Name ~= rootName then continue end
+		if not root and child.ClassName == className then
+			root = child
+		elseif not AzulService.isProtectedRobloxContainer(child) then
+			table.insert(otherSiblings, child)
+		end
+	end
+
+	if not root then
+		local ok, replacement = pcall(Instance.new, className)
+		if not ok then return AzulService.getOrCreatePath(destination) end
+
+		replacement.Name = rootName
+		local replaced = table.remove(otherSiblings, 1)
+		if replaced then
+			for _, child in replaced:GetChildren() do
+				child.Parent = replacement
+			end
+			replaced:Destroy()
+		end
+		replacement.Parent = parent
+		root = replacement
+	end
+
+	if destructive then
+		for _, sibling in otherSiblings do
+			local ok, err = pcall(function() sibling:Destroy() end)
+			if not ok then warn(`[Azul]: Cannot destroy '{sibling.Name}': {err}`) end
+		end
+	end
+
+	return root :: Instance
+end
+
 function AzulService.isProtectedRobloxContainer(instance: Instance?): boolean
 	if not instance then return false end
 
@@ -131,8 +185,8 @@ function AzulService.isProtectedRobloxContainer(instance: Instance?): boolean
 	if instance:IsA("Terrain") then return true end
 
 	-- Top-level services cannot be destroyed or reparented
-	local okService = pcall(function() return game:GetService(instance.Name) end)
-	if instance.Parent == game and okService then return true end
+	-- GetService creates a missing service, so it only runs for children of the DataModel
+	if instance.Parent == game and pcall(function() return game:GetService(instance.Name) end) then return true end
 
 	-- Certain StarterPlayer children are locked (StarterPlayerScripts, StarterCharacterScripts, StarterGear)
 	local parent = instance.Parent
@@ -163,22 +217,6 @@ function AzulService.getOrCreateGUID(
 	return guid
 end
 
---- Utility: Get instance path
-function AzulService.getInstancePath(instance: Instance): { string }?
-	local path = {}
-	local current: Instance? = instance
-
-	while current and current ~= game do
-		table.insert(path, 1, current.Name)
-		current = current.Parent
-	end
-
-	-- If current became nil, the instance is no longer under DataModel
-	if current ~= game then return nil end
-
-	return path
-end
-
 --- Convert instance to data format
 function AzulService.instanceToData(
 	instance,
@@ -188,7 +226,7 @@ function AzulService.instanceToData(
 	options: { includeProperties: boolean? }?
 ): { [string]: any }?
 	local guid = AzulService.getOrCreateGUID(instance, trackedInstances, guidMap, usedGuids)
-	local path = AzulService.getInstancePath(instance)
+	local path = InstancePathUtils.getInstancePath(instance)
 	if not path then return nil end
 
 	local parentGuid: string? = nil
@@ -215,7 +253,7 @@ function AzulService.instanceToData(
 	if options and options.includeProperties then
 		local properties = Serializer.collectSerializedProperties(instance, {
 			getInstanceRefData = function(referenceInstance: Instance)
-				local referencePath = AzulService.getInstancePath(referenceInstance)
+				local referencePath = InstancePathUtils.getInstancePath(referenceInstance)
 				if not referencePath then return nil end
 
 				local referenceGuid =
@@ -284,7 +322,7 @@ function AzulService.instanceToDataDedup(
 	return data
 end
 
-type InstanceData = {
+export type InstanceData = {
 	guid: string,
 	className: string,
 	name: string,
@@ -363,14 +401,9 @@ function AzulService.applySnapshotInstances(
 	local function stripMeshId(properties: { [string]: any }?): { [string]: any }?
 		if type(properties) ~= "table" then return nil end
 		local filtered = {}
-		local hasValues = false
 		for key, value in properties do
-			if key ~= "MeshId" and key ~= "MeshContent" then
-				filtered[key] = value
-				hasValues = true
-			end
+			if key ~= "MeshId" and key ~= "MeshContent" then filtered[key] = value end
 		end
-		if not hasValues then return {} end
 		return filtered
 	end
 
@@ -407,10 +440,7 @@ function AzulService.applySnapshotInstances(
 		pathSegments: { string },
 		lockedContainerParentsMap: { [string]: string }
 	): ({ string }, string?)
-		local adjustedPath = {}
-		for i, segment in pathSegments do
-			adjustedPath[i] = segment
-		end
+		local adjustedPath = table.clone(pathSegments)
 
 		local protectedContainerName: string? = nil
 		local first = adjustedPath[1]
@@ -455,24 +485,6 @@ function AzulService.applySnapshotInstances(
 	local created = 0
 	local updated = 0
 	local fallbackMatchCount = 0
-
-	local function findInstanceByPath(pathSegments: { string }): Instance?
-		local current: Instance = game
-		for index, segment in pathSegments do
-			local nextNode: Instance? = nil
-
-			if index == 1 then
-				local okService, service = pcall(function() return game:GetService(segment) end)
-				if okService and service then nextNode = service end
-			end
-
-			if not nextNode then nextNode = current:FindFirstChild(segment) end
-			if not nextNode then return nil end
-			current = nextNode
-		end
-
-		return current
-	end
 
 	local function applyItem(item: InstanceData)
 		debugPrint(
@@ -576,7 +588,6 @@ function AzulService.applySnapshotInstances(
 			if item.className == "MeshPart" then
 				local meshData = getMeshData(item.properties)
 				if meshData then
-					local content = Content.fromUri(meshData.meshId)
 					local okMesh, meshResult = pcall(
 						function()
 							return InsertService:CreateMeshPartAsync(
@@ -681,9 +692,6 @@ function AzulService.applySnapshotInstances(
 		local ok, err: string? = pcall(function()
 			Serializer.applySerializedProperties(pending.instance, pending.properties, {
 				resolveInstanceByGuid = function(guid: string): Instance? return resolvedInstancesByGuid[guid] end,
-				resolveInstanceByPath = function(pathSegments: { string }): Instance?
-					return findInstanceByPath(pathSegments)
-				end,
 			})
 		end)
 		if not ok then
@@ -702,18 +710,7 @@ end
 
 --- Find the push config ModuleScript
 function AzulService.findPushConfigModule(pushConfigPath: { string }): ModuleScript?
-	local current: Instance = game
-	for index, segment in pushConfigPath do
-		if index == 1 then
-			local ok, service = pcall(function() return game:GetService(segment) end)
-			if not ok or not service then return nil end
-			current = service
-		else
-			local nextNode = current:FindFirstChild(segment)
-			if not nextNode then return nil end
-			current = nextNode
-		end
-	end
+	local current = InstancePathUtils.findInstanceByPath(pushConfigPath)
 
 	if current and current:IsA("ModuleScript") then return current :: ModuleScript end
 

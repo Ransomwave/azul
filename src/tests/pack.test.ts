@@ -65,7 +65,10 @@ test("PackCommand.buildSourcemap produces _azul metadata, packed properties, and
       snapshot,
       123456789,
     );
-    assert.strictEqual(typeof root._azul?.packedAt, "string");
+    assert.ok(
+      !("packedAt" in root._azul!),
+      "packing an unchanged place gives the same file",
+    );
     assert.strictEqual(root._azul?.packVersion, 2);
     assert.strictEqual(root._azul?.placeId, 123456789);
     assert.strictEqual(packedCount, 1);
@@ -199,13 +202,154 @@ test("buildPackedSourcemap gives only Ref targets a session-independent ID", () 
   };
 
   const packed = pack(100);
-  const [firstPart, secondPart, weld] = packed.children[0].children!;
-  assert.strictEqual(firstPart.guid, undefined);
-  assert.strictEqual(secondPart.guid, "ref-1");
+  const [weld] = packed.children[0].children!.filter(
+    (node) => node.className === "Weld",
+  );
+  const refIds = packed.children[0]
+    .children!.map((node) => node.guid)
+    .filter((guid) => guid !== undefined);
+  assert.strictEqual(refIds.length, 1);
+  assert.match(refIds[0], /^ref-[0-9a-f]{12}$/);
   assert.strictEqual(weld.guid, undefined);
   assert.deepStrictEqual(weld.properties, {
-    Part0: { Ref: { path: ["Workspace", "Part"], guid: "ref-1" } },
+    Part0: { Ref: { path: ["Workspace", "Part"], guid: refIds[0] } },
     Part1: { Ref: { path: ["Lighting", "Sky"] } },
   });
   assert.deepStrictEqual(pack(5000), packed);
+});
+
+/** A model of same-named parts, with a weld from each `weldedTo` index to the first part. */
+function weldedParts(weldedTo: number[]) {
+  const partPath = ["Workspace", "Part"];
+  const partRef = (index: number) => ({
+    Ref: { guid: `part${index}`, path: partPath },
+  });
+  return [
+    {
+      guid: "ws",
+      className: "Workspace",
+      name: "Workspace",
+      path: ["Workspace"],
+    },
+    // Parts 2 and 3 only differ in their children, and 4 and 5 are exact copies
+    ...[0, 1, 2, 2, 4, 4].map((size, index) => ({
+      guid: `part${index}`,
+      className: "Part",
+      name: "Part",
+      path: partPath,
+      parentGuid: "ws",
+      properties: { Size: { Float32: size } },
+    })),
+    {
+      guid: "decal",
+      className: "Decal",
+      name: "Decal",
+      path: [...partPath, "Decal"],
+      parentGuid: "part3",
+    },
+    ...weldedTo.map((index) => ({
+      guid: `weld${index}`,
+      className: "Weld",
+      name: `Weld${index}`,
+      path: ["Workspace", `Weld${index}`],
+      parentGuid: "ws",
+      properties: { Part0: partRef(0), Part1: partRef(index) },
+    })),
+  ];
+}
+
+const packChildren = (snapshot: ReturnType<typeof weldedParts>) =>
+  buildPackedSourcemap(snapshot, { resolveScriptPath: () => undefined })
+    .sourcemap.children;
+
+test("buildPackedSourcemap ignores the order Studio sends same-named siblings in", () => {
+  const snapshot = weldedParts([1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(
+    packChildren([...snapshot].reverse()),
+    packChildren(snapshot),
+  );
+});
+
+test("buildPackedSourcemap gives every Ref target its own ID, even exact copies", () => {
+  const [workspace] = packChildren(weldedParts([1, 2, 3, 4, 5]));
+  const refIds = workspace.children!.flatMap((node) => node.guid ?? []);
+  assert.strictEqual(refIds.length, 6);
+  assert.strictEqual(new Set(refIds).size, 6);
+});
+
+test("buildPackedSourcemap keeps existing Ref IDs when another target is added", () => {
+  const weldsOf = (weldedTo: number[]) =>
+    packChildren(weldedParts(weldedTo))[0].children!.filter(
+      (node) => node.className === "Weld",
+    );
+  const [, weldBefore] = weldsOf([1, 4]);
+  const [, , weldAfter] = weldsOf([1, 2, 4]);
+  assert.deepStrictEqual(weldAfter, weldBefore);
+});
+
+test("buildPackedSourcemap leaves out where the editor camera is looking", () => {
+  const view = {
+    CFrame: { CFrame: { position: [1, 2, 3] } },
+    Focus: { CFrame: { position: [4, 5, 6] } },
+    FieldOfView: { Float32: 50 },
+  };
+  const { sourcemap } = buildPackedSourcemap(
+    [
+      {
+        guid: "ws",
+        className: "Workspace",
+        name: "Workspace",
+        path: ["Workspace"],
+        properties: {
+          CurrentCamera: {
+            Ref: { guid: "cam", path: ["Workspace", "Camera"] },
+          },
+        },
+      },
+      {
+        guid: "cam",
+        className: "Camera",
+        name: "Camera",
+        path: ["Workspace", "Camera"],
+        parentGuid: "ws",
+        properties: view,
+      },
+      {
+        guid: "other",
+        className: "Camera",
+        name: "ViewportCamera",
+        path: ["Workspace", "ViewportCamera"],
+        parentGuid: "ws",
+        properties: view,
+      },
+    ],
+    { resolveScriptPath: () => undefined },
+  );
+
+  const [editorCamera, viewportCamera] = sourcemap.children[0].children!;
+  assert.deepStrictEqual(editorCamera.properties, {
+    FieldOfView: { Float32: 50 },
+  });
+  assert.deepStrictEqual(Object.keys(viewportCamera.properties!), [
+    "CFrame",
+    "FieldOfView",
+    "Focus",
+  ]);
+});
+
+test("writePackedSourcemap keeps the line endings the file was checked out with", () => {
+  const dir = tmpDir("azul-pack-eol-");
+  try {
+    const outputPath = path.join(dir, "game.sourcemap.json");
+    const sourcemap = { name: "Game", className: "DataModel", children: [] };
+    fs.writeFileSync(outputPath, "{\r\n}\r\n");
+
+    writePackedSourcemap(sourcemap, outputPath);
+
+    const written = fs.readFileSync(outputPath, "utf8");
+    assert.ok(written.includes("\r\n"));
+    assert.ok(!/[^\r]\n/.test(written), "every line ends with CRLF");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

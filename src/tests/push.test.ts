@@ -13,6 +13,7 @@ import {
   writePackageFile,
 } from "../packageFile.js";
 import { findNodeForFilepath } from "../sourcemap/propertyLoader.js";
+import { reconcileWithFilesystem } from "../sourcemap/reconcileFilesystem.js";
 
 config.rewriteSelfRequires = true;
 // Use ephemeral IPC port to avoid collisions
@@ -322,6 +323,162 @@ test("--from-sourcemap keeps the paired script as the subtree root", () => {
   assert.strictEqual(root.name, "Menu");
   // `@self` must resolve against the destination name, not the sourcemap node.
   assert.strictEqual(root.source, 'require("./Menu/Foo")');
+});
+
+/**
+ * Builds the `UI` subtree from a sourcemap whose UI node has `children`, then
+ * reconciles it with the paired source on disk, as a `--from-sourcemap` push does.
+ */
+async function pushPairedSourceFromSourcemap(
+  tmp: string,
+  children: unknown[],
+): Promise<InstanceData[]> {
+  const sourcemapPath = path.join(tmp, "sourcemap.json");
+  fs.writeFileSync(
+    sourcemapPath,
+    JSON.stringify({
+      name: "Game",
+      className: "DataModel",
+      children: [
+        {
+          name: "StarterGui",
+          className: "StarterGui",
+          children: [
+            {
+              name: "UI",
+              className: "LocalScript",
+              guid: "ui-guid",
+              filePaths: [path.join(tmp, "UI.client.luau")],
+              children,
+            },
+          ],
+        },
+      ],
+    }),
+    "utf8",
+  );
+
+  const pair = push.resolveScriptPair(path.join(tmp, "UI.client.luau"), false);
+  const containerPath = ["StarterGui", "UI"];
+  const fromSourcemap = push.buildPushInstancesFromSourcemap(
+    path.join(tmp, "UI"),
+    containerPath,
+    sourcemapPath,
+    pair.scriptFile,
+  );
+  const fromFilesystem = await push.buildPushInstancesFromFilesystem(
+    pair.scriptFile,
+    pair.childDir,
+    containerPath,
+  );
+  return reconcileWithFilesystem(fromSourcemap!, fromFilesystem!);
+}
+
+test("--from-sourcemap pushes script files the sourcemap doesn't have yet", async (t) => {
+  const tmp = makePairedSource();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(tmp, "UI", "Utils"));
+  fs.writeFileSync(
+    path.join(tmp, "UI", "Utils", "Format.luau"),
+    "return {}",
+    "utf8",
+  );
+
+  const instances = await pushPairedSourceFromSourcemap(tmp, [
+    { name: "Frame", className: "Frame", guid: "frame-guid" },
+  ]);
+
+  assert.deepStrictEqual(summarize(instances), [
+    "StarterGui/UI/Foo:ModuleScript",
+    "StarterGui/UI/Frame:Frame",
+    "StarterGui/UI/Utils/Format:ModuleScript",
+    "StarterGui/UI/Utils:Folder",
+    "StarterGui/UI:LocalScript",
+  ]);
+  const byPath = new Map(instances.map((i) => [i.path.join("/"), i]));
+  assert.strictEqual(byPath.get("StarterGui/UI/Foo")!.parentGuid, "ui-guid");
+  assert.strictEqual(
+    byPath.get("StarterGui/UI/Utils/Format")!.parentGuid,
+    byPath.get("StarterGui/UI/Utils")!.guid,
+  );
+});
+
+test("--from-sourcemap keeps a deleted script's children under a Folder and drops it otherwise", async (t) => {
+  const tmp = makePairedSource();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const instances = await pushPairedSourceFromSourcemap(tmp, [
+    {
+      name: "Foo",
+      className: "ModuleScript",
+      guid: "foo-guid",
+      filePaths: [path.join(tmp, "UI", "Foo.luau")],
+    },
+    {
+      name: "Panel",
+      className: "ModuleScript",
+      guid: "panel-guid",
+      filePaths: [path.join(tmp, "UI", "Panel.luau")],
+      properties: { Disabled: true },
+      children: [{ name: "Frame", className: "Frame", guid: "frame-guid" }],
+    },
+    {
+      name: "Old",
+      className: "ModuleScript",
+      guid: "old-guid",
+      filePaths: [path.join(tmp, "UI", "Old.luau")],
+      children: [
+        {
+          name: "AlsoGone",
+          className: "ModuleScript",
+          guid: "also-gone-guid",
+          filePaths: [path.join(tmp, "UI", "Old", "AlsoGone.luau")],
+        },
+      ],
+    },
+  ]);
+
+  assert.deepStrictEqual(summarize(instances), [
+    "StarterGui/UI/Foo:ModuleScript",
+    "StarterGui/UI/Panel/Frame:Frame",
+    "StarterGui/UI/Panel:Folder",
+    "StarterGui/UI:LocalScript",
+  ]);
+  const panel = instances.find((i) => i.name === "Panel")!;
+  assert.strictEqual(panel.guid, "panel-guid");
+  assert.strictEqual(panel.source, undefined);
+  assert.strictEqual(panel.properties, undefined);
+});
+
+test("--from-sourcemap turns a Folder into the script file created beside it", async (t) => {
+  const tmp = makePairedSource();
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(tmp, "UI", "Bar.luau"), "return 1", "utf8");
+
+  const instances = await pushPairedSourceFromSourcemap(tmp, [
+    {
+      name: "Foo",
+      className: "ModuleScript",
+      guid: "foo-guid",
+      filePaths: [path.join(tmp, "UI", "Foo.luau")],
+    },
+    {
+      name: "Bar",
+      className: "Folder",
+      guid: "bar-guid",
+      children: [{ name: "Frame", className: "Frame", guid: "frame-guid" }],
+    },
+  ]);
+
+  assert.deepStrictEqual(summarize(instances), [
+    "StarterGui/UI/Bar/Frame:Frame",
+    "StarterGui/UI/Bar:ModuleScript",
+    "StarterGui/UI/Foo:ModuleScript",
+    "StarterGui/UI:LocalScript",
+  ]);
+  const bar = instances.find((i) => i.name === "Bar")!;
+  assert.strictEqual(bar.guid, "bar-guid");
+  assert.strictEqual(bar.source, "return 1");
 });
 
 test("--dest rename rewrites @self against the destination name", async () => {

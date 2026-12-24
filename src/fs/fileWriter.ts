@@ -4,6 +4,7 @@ import { TreeNode } from "./treeManager.js";
 import type { FileEventType } from "./watcher.js";
 import { config } from "../config.js";
 import { log } from "../util/log.js";
+import { toStudioSource, withLineEndingsOf } from "../util/lineEndings.js";
 
 /**
  * Mapping of GUID to file path
@@ -43,6 +44,22 @@ export class FileWriter {
 
   private suppressEvent(filePath: string, event: FileEventType): void {
     this.eventSuppressor?.(filePath, event);
+  }
+
+  /**
+   * Writes `source` unless the file already holds it, ignoring line endings.
+   * A rewritten file keeps the line endings it had, so git's autocrlf and the
+   * user's editor settings are left alone. Returns whether the file was written.
+   */
+  private writeSourceIfChanged(filePath: string, source: string): boolean {
+    if (!fs.existsSync(filePath)) {
+      fs.writeFileSync(filePath, toStudioSource(source), "utf-8");
+      return true;
+    }
+    const existing = fs.readFileSync(filePath, "utf-8");
+    if (toStudioSource(existing) === toStudioSource(source)) return false;
+    fs.writeFileSync(filePath, withLineEndingsOf(existing, source), "utf-8");
+    return true;
   }
 
   /**
@@ -96,7 +113,7 @@ export class FileWriter {
 
     for (const { node, filePath } of writes) {
       try {
-        fs.writeFileSync(filePath, node.source!, "utf-8");
+        const written = this.writeSourceIfChanged(filePath, node.source!);
 
         this.fileMappings.set(node.guid, {
           guid: node.guid,
@@ -105,7 +122,7 @@ export class FileWriter {
         });
         this.pathToGuid.set(path.resolve(filePath), node.guid);
 
-        log.script(this.getRelativePath(filePath), "updated");
+        if (written) log.script(this.getRelativePath(filePath), "updated");
       } catch (error) {
         log.error(`Failed to write script ${filePath}:`, error);
       }
@@ -134,15 +151,9 @@ export class FileWriter {
     // Ensure directory exists
     this.ensureDirectory(dirPath);
 
-    // Write file, skipping identical content so editors and luau-lsp aren't
-    // triggered to re-check a file that didn't change
+    // Skipping identical content keeps editors and luau-lsp from re-checking a file that didn't change
     try {
-      const unchanged =
-        !pathChanged &&
-        fs.existsSync(filePath) &&
-        fs.readFileSync(filePath, "utf-8") === node.source;
-      if (!unchanged) {
-        fs.writeFileSync(filePath, node.source, "utf-8");
+      if (this.writeSourceIfChanged(filePath, node.source)) {
         log.script(this.getRelativePath(filePath), "updated");
       }
 

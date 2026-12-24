@@ -2,6 +2,7 @@ import * as chokidar from "chokidar";
 import * as fs from "fs";
 import * as path from "path";
 import { log } from "../util/log.js";
+import { toStudioSource } from "../util/lineEndings.js";
 import { config } from "../config.js";
 
 export type FileChangeHandler = (filePath: string, source: string) => void;
@@ -175,7 +176,7 @@ export class FileWatcher {
 
     // For change and add, read the file content
     try {
-      const source = fs.readFileSync(filePath, "utf-8");
+      const source = toStudioSource(fs.readFileSync(filePath, "utf-8"));
 
       // Skip if this change was produced by a Studio-originated write.
       const expectedSource = this.expectedContents.get(normalizedPath);

@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import https from "node:https";
+import { json } from "node:stream/consumers";
 import { dirname, join, resolve } from "path";
 import { log } from "./log.js";
 import { fileURLToPath } from "url";
@@ -6,6 +8,7 @@ import { getUserConfigPath } from "../config.js";
 
 const PACKAGE_NAME = "azul-sync";
 const VERSION_CACHE_TTL_MS = 60 * 60 * 1000;
+const REGISTRY_TIMEOUT_MS = 5_000;
 
 type VersionCache = { version: string; checkedAt: number };
 
@@ -21,6 +24,30 @@ function readVersionCache(): VersionCache | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetches a JSON document over HTTPS. Uses `node:https` because on Windows, Node 25
+ * crashes when the process exits right after a `fetch`, as commander does for `--help`.
+ */
+function getJson(url: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      url,
+      { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) },
+      (response) => {
+        if (response.statusCode !== 200) {
+          response.resume();
+          reject(
+            new Error(response.statusMessage ?? `HTTP ${response.statusCode}`),
+          );
+          return;
+        }
+        json(response).then(resolve, reject);
+      },
+    );
+    request.on("error", reject);
+  });
 }
 
 /**
@@ -46,17 +73,9 @@ export async function getLatestVersion(): Promise<string | null> {
   }
 
   try {
-    const response = await fetch(
+    const data = (await getJson(
       `https://registry.npmjs.org/${PACKAGE_NAME}/latest`,
-      { signal: AbortSignal.timeout(5_000) },
-    );
-
-    if (!response.ok) {
-      log.warn(`Could not check for updates: ${response.statusText}`);
-      return null;
-    }
-
-    const data = (await response.json()) as { version: string };
+    )) as { version: string };
 
     log.debug(`Latest version of ${PACKAGE_NAME} is ${data.version}`);
     writeVersionCache(data.version);

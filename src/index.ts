@@ -15,6 +15,7 @@ import {
   runContextProperties,
 } from "./util/scriptFile.js";
 import { log } from "./util/log.js";
+import { toStudioSource } from "./util/lineEndings.js";
 import { config, initializeConfig } from "./config.js";
 import type {
   FullSnapshotMessage,
@@ -677,7 +678,7 @@ export class SyncDaemon {
       // The file can be moved again or deleted before it is read; its own events handle that
       let source: string;
       try {
-        source = fs.readFileSync(scriptFile, "utf-8");
+        source = toStudioSource(fs.readFileSync(scriptFile, "utf-8"));
       } catch (error) {
         log.debug(`Could not read moved script ${scriptFile}:`, error);
         continue;

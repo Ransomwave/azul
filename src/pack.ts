@@ -1,11 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { IPCServer } from "./ipc/server.js";
 import { FileWriter } from "./fs/fileWriter.js";
 import type { TreeNode } from "./fs/treeManager.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
+import { compareCodePoints } from "./util/compare.js";
+import { withLineEndingsOf } from "./util/lineEndings.js";
 import { isScriptClassName } from "./util/scriptFile.js";
+import { canonicalizeEncodedValues } from "./sourcemap/canonicalValues.js";
 import type {
   FullSnapshotMessage,
   InstanceData,
@@ -35,13 +39,17 @@ export interface SourcemapRoot {
   children: SourcemapNode[];
   _azul?: {
     packVersion?: number;
-    packedAt?: string;
     mode?: "all" | "scripts-and-descendants";
     placeId?: number;
   };
 }
 
 const PACK_VERSION = 2;
+
+const HASH_LENGTH = 12;
+
+/** Where the Studio viewport is looking, which changes whenever someone moves around in the editor. */
+const EDITOR_CAMERA_VIEW_PROPERTIES = new Set(["CFrame", "Focus"]);
 
 /**
  * Packs a one-shot snapshot from Studio into a sourcemap.json.
@@ -184,32 +192,34 @@ export function buildPackedSourcemap(
   const byGuid = new Map<string, SourcemapNode>();
   byGuid.set("root", root as unknown as SourcemapNode);
 
-  const sorted = [...snapshot].sort((a, b) => {
-    if (a.path.length !== b.path.length) {
-      return a.path.length - b.path.length;
-    }
-    return a.path.join("/").localeCompare(b.path.join("/"));
-  });
+  const editorCameraGuid = getRefGuid(
+    snapshot.find((item) => item.className === "Workspace")?.properties
+      ?.CurrentCamera,
+  );
 
-  // Only Ref targets get an ID, numbered in sorted order so an unchanged place packs identically.
-  // Snapshot GUIDs are DebugIds, which change every session.
-  const refTargets = new Set<string>();
-  for (const item of snapshot) {
-    for (const value of Object.values(item.properties ?? {})) {
-      const target = getRefGuid(value);
-      if (target) refTargets.add(target);
-    }
-  }
-  const refIds = new Map<string, string>();
-  for (const item of sorted) {
-    if (refTargets.has(item.guid)) {
-      refIds.set(item.guid, `ref-${refIds.size + 1}`);
-    }
-  }
+  const packedProperties = (
+    item: InstanceData,
+    refIds: Map<string, string>,
+  ): Record<string, unknown> => {
+    const properties = Object.entries(item.properties ?? {}).filter(
+      ([key]) =>
+        item.guid !== editorCameraGuid ||
+        !EDITOR_CAMERA_VIEW_PROPERTIES.has(key),
+    );
+    return canonicalizeEncodedValues(
+      Object.fromEntries(
+        properties.map(([key, value]) => [key, remapRef(value, refIds)]),
+      ),
+    );
+  };
+
+  const { ordered, refIds } = orderInstances(snapshot, (item) =>
+    packedProperties(item, new Map()),
+  );
 
   let packedCount = 0;
 
-  for (const item of sorted) {
+  for (const item of ordered) {
     const node: SourcemapNode = {
       name: item.name,
       className: item.className,
@@ -226,16 +236,10 @@ export function buildPackedSourcemap(
       }
     }
 
-    if (item.properties && Object.keys(item.properties).length > 0) {
-      node.properties = Object.fromEntries(
-        Object.entries(item.properties).map(([key, value]) => [
-          key,
-          remapRef(value, refIds),
-        ]),
-      );
-    }
+    const properties = packedProperties(item, refIds);
+    if (Object.keys(properties).length > 0) node.properties = properties;
     if (item.attributes && Object.keys(item.attributes).length > 0) {
-      node.attributes = item.attributes;
+      node.attributes = canonicalizeEncodedValues(item.attributes);
     }
     if (item.tags && item.tags.length > 0) {
       node.tags = item.tags;
@@ -254,7 +258,6 @@ export function buildPackedSourcemap(
 
   root._azul = {
     packVersion: PACK_VERSION,
-    packedAt: new Date().toISOString(),
     mode: options.scriptsAndDescendantsOnly ? "scripts-and-descendants" : "all",
     // 0 means the place was never saved to Roblox, so there is nothing to open.
     placeId:
@@ -263,6 +266,113 @@ export function buildPackedSourcemap(
 
   return { sourcemap: root, packedCount };
 }
+
+/**
+ * Orders instances parents first and gives each Ref target an ID. Both depend only
+ * on what the place contains, since snapshot GUIDs are DebugIds that change every session.
+ * @param describeProperties Returns an instance's packed properties, with Refs reduced to their path.
+ */
+function orderInstances(
+  snapshot: InstanceData[],
+  describeProperties: (item: InstanceData) => Record<string, unknown>,
+): { ordered: InstanceData[]; refIds: Map<string, string> } {
+  const snapshotGuids = new Set(snapshot.map((item) => item.guid));
+  const childrenByParent = new Map<string, InstanceData[]>();
+  const referrersByTarget = new Map<string, string[]>();
+  const pathCounts = new Map<string, number>();
+
+  for (const item of snapshot) {
+    const parentGuid =
+      item.parentGuid && snapshotGuids.has(item.parentGuid)
+        ? item.parentGuid
+        : "root";
+    appendTo(childrenByParent, parentGuid, item);
+
+    const pathKey = JSON.stringify(item.path);
+    pathCounts.set(pathKey, (pathCounts.get(pathKey) ?? 0) + 1);
+
+    for (const [property, value] of Object.entries(item.properties ?? {})) {
+      const target = getRefGuid(value);
+      if (target) {
+        appendTo(
+          referrersByTarget,
+          target,
+          JSON.stringify([item.path, property]),
+        );
+      }
+    }
+  }
+
+  const contents = new Map<string, string>();
+  const digests = new Map<string, string>();
+
+  /** Digests everything that can tell two same-named siblings apart, including their descendants. */
+  const digest = (item: InstanceData): string => {
+    const content = JSON.stringify([
+      item.className,
+      describeProperties(item),
+      canonicalizeEncodedValues(item.attributes ?? {}),
+      item.tags ?? [],
+    ]);
+    const childDigests = (childrenByParent.get(item.guid) ?? []).map(digest);
+    const itemDigest = hash([
+      item.name,
+      content,
+      item.source ?? "",
+      (referrersByTarget.get(item.guid) ?? []).sort(compareCodePoints),
+      childDigests.sort(compareCodePoints),
+    ]);
+    contents.set(item.guid, content);
+    digests.set(item.guid, itemDigest);
+    return itemDigest;
+  };
+
+  const compareSiblings = (a: InstanceData, b: InstanceData): number =>
+    compareCodePoints(a.name, b.name) ||
+    compareCodePoints(contents.get(a.guid)!, contents.get(b.guid)!) ||
+    compareCodePoints(digests.get(a.guid)!, digests.get(b.guid)!);
+
+  const ordered: InstanceData[] = [];
+  const refIds = new Map<string, string>();
+  const refIdUses = new Map<string, number>();
+
+  const assignRefId = (item: InstanceData): void => {
+    const hasUniquePath = pathCounts.get(JSON.stringify(item.path)) === 1;
+    const identity = hasUniquePath
+      ? [item.path]
+      : [item.path, contents.get(item.guid)];
+    const refId = `ref-${hash(identity)}`;
+    const uses = (refIdUses.get(refId) ?? 0) + 1;
+    refIdUses.set(refId, uses);
+    refIds.set(item.guid, uses === 1 ? refId : `${refId}-${uses}`);
+  };
+
+  const visit = (siblings: InstanceData[]): void => {
+    for (const item of siblings.sort(compareSiblings)) {
+      ordered.push(item);
+      if (referrersByTarget.has(item.guid)) assignRefId(item);
+      visit(childrenByParent.get(item.guid) ?? []);
+    }
+  };
+
+  const topLevel = childrenByParent.get("root") ?? [];
+  topLevel.forEach(digest);
+  visit(topLevel);
+
+  return { ordered, refIds };
+}
+
+function appendTo<T>(lists: Map<string, T[]>, key: string, value: T): void {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
+
+const hash = (value: unknown): string =>
+  createHash("sha256")
+    .update(JSON.stringify(value))
+    .digest("hex")
+    .slice(0, HASH_LENGTH);
 
 const getRefGuid = (value: unknown): string | undefined => {
   const ref = (value as { Ref?: { guid?: unknown } } | null)?.Ref;
@@ -291,9 +401,13 @@ export function writePackedSourcemap(
     fs.mkdirSync(dir, { recursive: true });
   }
 
+  // Keeps the line endings git checked the file out with, so core.autocrlf doesn't mark it modified
+  const existing = fs.existsSync(outputPath)
+    ? fs.readFileSync(outputPath, "utf8")
+    : "";
   fs.writeFileSync(
     outputPath,
-    `${JSON.stringify(sourcemap, null, 2)}\n`,
+    withLineEndingsOf(existing, `${JSON.stringify(sourcemap, null, 2)}\n`),
     "utf8",
   );
 }

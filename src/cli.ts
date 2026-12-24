@@ -25,6 +25,7 @@ import {
 import { Command, InvalidArgumentError, Option } from "commander";
 import { getCurrentVersion, getLatestVersion } from "./util/versionUtils.js";
 import { prompt } from "./util/prompt.js";
+import { isInsideSyncDir } from "./util/syncDir.js";
 
 type GlobalOptions = {
   debug?: boolean;
@@ -224,13 +225,11 @@ async function runOpenStudio(options: OpenStudioOptions): Promise<void> {
 /** Shared setup for commands that work on the local project. */
 async function startProjectCommand(options: GlobalOptions): Promise<void> {
   const currentPath = process.cwd();
-  if (
-    (currentPath.includes(`\\${config.syncDir}`) ||
-      currentPath.includes(`/${config.syncDir}`)) &&
-    options.warn
-  ) {
+  const syncDir = options.syncDir ?? config.syncDir;
+  if (options.warn && isInsideSyncDir(currentPath, syncDir)) {
+    const syncFolderName = basename(syncDir);
     log.warn(
-      `Looks like you're trying to run Azul from within a '${config.syncDir}' directory. Running Azul here will create a directory like "/${config.syncDir}/${config.syncDir}/", which may be unintended.`,
+      `Looks like you're trying to run Azul from within a '${syncFolderName}' directory. Running Azul here will create a directory like "${syncFolderName}/${syncFolderName}/", which may be unintended.`,
     );
 
     const continueFromSyncDir = await prompt.getYesNoInput("Continue?");
@@ -318,7 +317,7 @@ async function runBuild(options: BuildOptions): Promise<void> {
     }
   }
 
-  await new BuildCommand({
+  const built = await new BuildCommand({
     syncDir: config.syncDir,
     rojoMode: options.rojo,
     rojoProjectFile: options.rojoProject ?? undefined,
@@ -327,6 +326,7 @@ async function runBuild(options: BuildOptions): Promise<void> {
     sourcemapPath: interactiveSourcemapPath,
     destructive: interactiveDestructive,
   }).run();
+  if (!built) process.exit(1);
 
   log.info("Build command completed.");
   log.info("Run 'azul' to resume live sync if needed.");

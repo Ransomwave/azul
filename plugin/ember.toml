@@ -1,0 +1,11 @@
+# Manifest for this project. See https://emberpm.dev/docs
+# Add dependencies with `embr add <scope/name>`, then run `embr install`.
+
+[target]
+environment = "roblox"
+
+[dependencies]
+fusion = { name = "elttob/fusion", version = "^", index = "wally" }
+
+[indices]
+wally = "https://github.com/UpliftGames/wally-index"

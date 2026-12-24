@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.7.0]
+
+### Daemon
+
+- Fix: `azul build` from a sourcemap that is missing or invalid (e.g. left with merge conflicts) now stops without touching Studio, instead of falling back to a filesystem build.
+- Fix: Packed sourcemaps no longer store a `packedAt` timestamp, which made every pack differ and every merge between branches conflict.
+- Fix: Packing writes properties and attributes in a stable order, so values like Terrain's `MaterialColors` no longer shuffle between packs.
+- Fix: Sourcemaps, packs and builds order instances the same way on every machine, instead of depending on the system's locale.
+- Fix: Scripts that only differ in line endings are no longer rewritten on connect, which made git show every script as modified after switching branches with `core.autocrlf` on. Rewritten scripts and packed sourcemaps keep their line endings, and Studio always gets LF.
+- Fix: Packing leaves out where the Studio camera is looking, so moving around the editor no longer changes the packed sourcemap.
+- Fix: `azul --help` and other quick commands no longer crash on exit on Windows with Node 25 after checking for updates.
+- Fix: The warning for running Azul from inside the sync folder now shows up with the default `syncDir`, and no longer fires for folders that only start with its name (e.g. `syncthing`).
+- Fix: `azul push` and `azul build` from a sourcemap now include script files that aren't in the sourcemap yet, instead of quietly leaving them out. Scripts whose file was deleted are no longer sent as empty scripts: they're left out, or sent as Folders if they have children.
+- Fix: Packing orders same-named siblings by their contents, so they no longer swap places between packs.
+- Change: Instance references in packed sourcemaps use IDs based on the instance (e.g. `ref-3fa9c1d2e4b7`) instead of a counter, so adding or removing one no longer changes unrelated ones. Existing packed sourcemaps change once the next time they're packed.
+- Change: Same-named siblings in a packed sourcemap no longer follow Studio's order. Building into a place that already has them can mix up their contents, so use `azul build --destructive` there, which wipes the place first.
+- Change: Packed 32-bit numbers are written in their shortest form (e.g. `0.95` instead of `0.949999988079071`). Existing packed sourcemaps change once the next time they're packed.
+
+### Plugin
+
+- Fix: Packing no longer collects `FormFactor`, which Roblox ignores when set from a script, so building and packing the default Baseplate no longer changes its packed sourcemap.
+- Fix: Script edits made right after connecting are no longer missed.
+- Fix: Pushing a source with an init script to a destination that doesn't exist yet no longer creates an extra Folder next to the script. (#97)
+- Fix: Instances named after a service (e.g. a Folder named `Teams`) no longer make Studio create that service.
+- Fix: Excluded parents now only exclude that exact path and what's inside it, instead of any path containing it (e.g. `ServerStorage.RecPluginsBackup`).
+- Perf: Various performance improvements for large places.
+
 ## [2.6.0]
 
 ### Daemon

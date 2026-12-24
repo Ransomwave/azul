@@ -24,6 +24,8 @@ azul push -s ./plugin -d ReplicatedFirst.AzulCompanionPlugin
 
 #### Plugin Dependencies
 
+This project uses [Ember](https://emberpm.dev/) as its package and toolchain manager.
+
 **Dependencies already come bundled with the Plugin** (`sync/ReplicatedFirst/AzulCompanionPlugin/Packages`). If you wish to modify them, you'll need to manually install the dependencies in your local plugin folder and push the changes back:
 
 ```sh
@@ -31,8 +33,7 @@ azul push -s ./plugin -d ReplicatedFirst.AzulCompanionPlugin
 cd plugin
 
 # Install dependencies
-rokit install
-lpm install
+embr install
 
 # After modifying dependencies, push the changes to the plugin
 azul push -s ./Packages/roblox -d ReplicatedFirst.AzulCompanionPlugin.Packages --rojo --destructive

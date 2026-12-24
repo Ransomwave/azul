@@ -4,6 +4,8 @@ import { promises as fsp } from "node:fs";
 import { IPCServer } from "./ipc/server.js";
 import { config } from "./config.js";
 import { log } from "./util/log.js";
+import { toStudioSource } from "./util/lineEndings.js";
+import { compareCodePoints } from "./util/compare.js";
 import { SnapshotBuilder } from "./snapshot.js";
 import { RojoSnapshotBuilder } from "./snapshot/rojo/index.js";
 import { generateGUID } from "./util/id.js";
@@ -21,6 +23,7 @@ import {
   findNodeForFilepath,
   loadSourcemapPropertyIndex,
 } from "./sourcemap/propertyLoader.js";
+import { reconcileWithFilesystem } from "./sourcemap/reconcileFilesystem.js";
 import {
   findChildPackageDirs,
   findPackageFile,
@@ -425,6 +428,15 @@ export class PushCommand {
         log.warn(
           `Could not derive sourcemap subtree for ${sourcePath}; falling back to filesystem snapshot.`,
         );
+      } else {
+        const fromFilesystem = await this.buildPushInstancesFromFilesystem(
+          scriptFile,
+          childDir,
+          containerPath,
+        );
+        if (fromFilesystem) {
+          instances = reconcileWithFilesystem(instances, fromFilesystem);
+        }
       }
     }
 
@@ -683,7 +695,7 @@ export class PushCommand {
     const instanceName = instancePath[instancePath.length - 1] ?? scriptName;
     const source = replaceSelfRequires(
       instanceName,
-      await fsp.readFile(sourceFile, "utf-8"),
+      toStudioSource(await fsp.readFile(sourceFile, "utf-8")),
     );
 
     // Get the sourcemap node for this file, if it exists, so we can pull properties/attributes/tags from it
@@ -872,7 +884,7 @@ export class PushCommand {
       if (a.path.length !== b.path.length) {
         return a.path.length - b.path.length;
       }
-      return a.path.join("/").localeCompare(b.path.join("/"));
+      return compareCodePoints(a.path.join("/"), b.path.join("/"));
     });
 
     if (deduped.length !== instances.length) {
@@ -1290,7 +1302,7 @@ export class PushCommand {
       }
 
       // Deterministic order
-      entries.sort((a, b) => a.name.localeCompare(b.name));
+      entries.sort((a, b) => compareCodePoints(a.name, b.name));
 
       const projectFile = findDefaultProjectFile(dir);
       if (projectFile) {

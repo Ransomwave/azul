@@ -1,4 +1,4 @@
-local module = require("./.lpm/elttob_fusion/src")
+local module = require("./.ember/elttob_fusion/src")
 export type Animatable = module.Animatable
 export type UsedAs<T> = module.UsedAs<T>
 export type Child = module.Child

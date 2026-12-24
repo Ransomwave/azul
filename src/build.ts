@@ -14,6 +14,7 @@ import {
   buildInstancesFromSourcemap,
   loadSourcemapPropertyIndex,
 } from "./sourcemap/propertyLoader.js";
+import { reconcileWithFilesystem } from "./sourcemap/reconcileFilesystem.js";
 
 interface BuildOptions {
   syncDir?: string;
@@ -50,7 +51,8 @@ export class BuildCommand {
     });
   }
 
-  public async run(): Promise<void> {
+  /** Sends the build to Studio. Returns false when the build is cancelled before reaching Studio. */
+  public async run(): Promise<boolean> {
     const builder = this.rojoMode
       ? new RojoSnapshotBuilder({
           projectFile: this.rojoProjectFile,
@@ -81,21 +83,31 @@ export class BuildCommand {
       const built = buildInstancesFromSourcemap(this.sourcemapPath);
       // An empty array parses fine but contributes nothing, so treat it as a miss
       if (!built || built.length === 0) {
-        log.warn(
-          "Falling back to filesystem build because the sourcemap was empty, missing, or could not be parsed.",
+        log.error(
+          "Build cancelled because the sourcemap is empty, missing or invalid. Studio was not changed.",
         );
-      } else {
-        // Rewrite `@self` requires in the built instances to resolve against the instance name
-        for (const instance of built) {
-          if (instance.source) {
-            instance.source = replaceSelfRequires(
-              instance.name,
-              instance.source,
-            );
-          }
-        }
-        instances = built;
+        return false;
       }
+
+      // Rewrite `@self` requires in the built instances to resolve against the instance name
+      for (const instance of built) {
+        if (instance.source) {
+          instance.source = replaceSelfRequires(instance.name, instance.source);
+        }
+      }
+
+      // A place without scripts packs no files, so its sync folder may not exist
+      const needsSyncDir = built.some((instance) => instance.filePath);
+      let fromFilesystem: InstanceData[] = [];
+      try {
+        if (needsSyncDir || fs.existsSync(this.syncDir)) {
+          fromFilesystem = await builder.build();
+        }
+      } catch (error) {
+        log.error(`${error}`);
+        return false;
+      }
+      instances = reconcileWithFilesystem(built, fromFilesystem);
     }
 
     builtFromSourcemap = instances.length > 0;
@@ -105,7 +117,7 @@ export class BuildCommand {
         instances = await builder.build();
       } catch (error) {
         log.error(`${error}`);
-        return;
+        return false;
       }
     }
 
@@ -153,5 +165,6 @@ export class BuildCommand {
         }, 200);
       });
     });
+    return true;
   }
 }

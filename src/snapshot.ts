@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { log } from "./util/log.js";
+import { toStudioSource } from "./util/lineEndings.js";
 import {
   classifyScriptFileName,
   isScriptFileName,
@@ -83,7 +84,7 @@ export class SnapshotBuilder {
         // Already Azul format on disk, so scriptName is the final instance name
         const source = replaceSelfRequires(
           scriptName,
-          await fs.readFile(fullPath, "utf-8"),
+          toStudioSource(await fs.readFile(fullPath, "utf-8")),
         );
 
         this.scriptPaths.add(this.pathKey(filePathSegments));

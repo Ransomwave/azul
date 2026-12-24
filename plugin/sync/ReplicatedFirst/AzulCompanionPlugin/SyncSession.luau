@@ -17,10 +17,24 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 -- Modules
 local AzulService = require("./AzulService")
 local Enums = require("./Enums")
+local InstancePathUtils = require("./InstancePathUtils")
 local Logger = require("./Logger")
 local Serializer = require("./Serializer")
 local SettingsStore = require("./SettingsStore")
 local WebSocketClient = require("./WebSocketClient")
+
+type ScriptChangePayload = {
+	guid: string,
+	path: { string },
+	className: string,
+	source: string,
+}
+
+--- A Studio script edit waiting out its debounce before it's sent
+type PendingScriptChange = {
+	payload: ScriptChangePayload,
+	ready: boolean,
+}
 
 export type SyncSession = {
 	-- Constructor fields
@@ -41,13 +55,10 @@ export type SyncSession = {
 	connections: { RBXScriptConnection },
 	suppressOutbound: boolean,
 	pendingInstanceUpdates: { [string]: any },
-	pendingScriptChanges: { [string]: any },
-	pendingScriptChangeReady: { [string]: boolean },
-	scriptChangeDebounceTokenByGuid: { [string]: number },
+	pendingScriptChanges: { [string]: PendingScriptChange },
 	pendingDeletes: { [string]: boolean },
 	batchingEnabled: boolean,
 	batchFlushToken: number,
-	batchAccumulator: number,
 	serviceSet: { [string]: boolean },
 	listenerAttachedInstances: { [Instance]: boolean },
 	handshakeComplete: boolean,
@@ -81,8 +92,6 @@ local PUSH_CONFIG_PATH = {
 	"Config",
 }
 
--- Legacy! Does not get used after initial snapshot!
-local INITIAL_BATCH_INTERVAL = 0.2 -- Seconds between outbound batch flushes
 local DISCONNECT_TIMEOUT = 45 -- Seconds to wait for the Daemon to pack & disconnect; longer than its own 30s pack timeout
 
 --- Daemon and plugin only have to agree on major.minor; patch releases stay compatible.
@@ -130,13 +139,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.pendingInstanceUpdates = {}
 	self.pendingScriptChanges = {}
-	self.pendingScriptChangeReady = {}
-	self.scriptChangeDebounceTokenByGuid = {}
 	self.pendingDeletes = {}
 
 	self.batchingEnabled = false
 	self.batchFlushToken = 0
-	self.batchAccumulator = 0
 	self.serviceSet = {}
 	self.listenerAttachedInstances = {}
 	self.handshakeComplete = false
@@ -193,20 +199,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			})
 		end
 
-		for _, payload in pairs(self.pendingScriptChanges) do
-			if self.pendingScriptChangeReady[payload.guid] == true then
+		for guid, pending in self.pendingScriptChanges do
+			if pending.ready then
 				table.insert(messages, {
 					type = "scriptChanged",
-					data = {
-						guid = payload.guid,
-						path = payload.path,
-						className = payload.className,
-						source = payload.source,
-					},
+					data = pending.payload,
 				})
-				self.pendingScriptChanges[payload.guid] = nil
-				self.pendingScriptChangeReady[payload.guid] = nil
-				self.scriptChangeDebounceTokenByGuid[payload.guid] = nil
+				self.pendingScriptChanges[guid] = nil
 			end
 		end
 
@@ -260,32 +259,24 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		scheduleBatchFlush()
 	end
 
-	local function queueScriptChange(payload)
+	local function queueScriptChange(payload: ScriptChangePayload)
 		if self.suppressOutbound or not self.syncEnabled then return end
-		if not payload or not payload.guid then return end
 
-		self.pendingScriptChangeReady[payload.guid] = false
-		self.pendingScriptChanges[payload.guid] = payload
-
-		local token = (self.scriptChangeDebounceTokenByGuid[payload.guid] or 0) + 1
-		self.scriptChangeDebounceTokenByGuid[payload.guid] = token
+		local pending: PendingScriptChange = { payload = payload, ready = false }
+		self.pendingScriptChanges[payload.guid] = pending
 
 		task.delay(safeGetNumber(self.config.SCRIPT_CHANGE_DEBOUNCE, 0.35), function()
 			if not self.syncEnabled or self.suppressOutbound then return end
-			if self.scriptChangeDebounceTokenByGuid[payload.guid] ~= token then return end
-			if not self.pendingScriptChanges[payload.guid] then return end
+			-- A newer edit or a daemon patch replaced this change while it waited
+			if self.pendingScriptChanges[payload.guid] ~= pending then return end
 
-			self.pendingScriptChangeReady[payload.guid] = true
+			pending.ready = true
 			scheduleBatchFlush()
 		end)
 	end
 
 	--- Drops a Studio edit still waiting out its debounce, for a source from the daemon that is newer than it
-	local function discardPendingScriptChange(guid: string)
-		self.pendingScriptChanges[guid] = nil
-		self.pendingScriptChangeReady[guid] = nil
-		self.scriptChangeDebounceTokenByGuid[guid] = (self.scriptChangeDebounceTokenByGuid[guid] or 0) + 1
-	end
+	local function discardPendingScriptChange(guid: string) self.pendingScriptChanges[guid] = nil end
 
 	local function queueDeletion(guid: string)
 		if self.suppressOutbound or not self.syncEnabled then return end
@@ -345,7 +336,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 		self.patchedSources[guid] = nil
 
-		local path = AzulService.getInstancePath(changedScript)
+		local path = InstancePathUtils.getInstancePath(changedScript)
 		if not path then return end
 
 		queueScriptChange({
@@ -412,10 +403,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	local function onInstanceRemoved(instance)
 		if self.suppressOutbound then return end
-		if not self.trackedInstances[instance] then return end
-
 		local guid = self.trackedInstances[instance]
-		if not guid then guid = instance:GetDebugId(0) end
 		if not guid then return end
 
 		self.trackedInstances[instance] = nil
@@ -425,8 +413,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		queueDeletion(guid)
 	end
 
-	local function attachListeners(instance)
-		if not shouldIncludeInSnapshot(instance) then return end
+	--- Connects the change listeners of an instance that already passed `shouldIncludeInSnapshot`
+	local function attachListenersToIncluded(instance)
 		if self.listenerAttachedInstances[instance] then return end
 		self.listenerAttachedInstances[instance] = true
 
@@ -464,6 +452,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 	end
 
+	local function attachListeners(instance)
+		if shouldIncludeInSnapshot(instance) then attachListenersToIncluded(instance) end
+	end
+
 	local function onInstanceAdded(instance: Instance)
 		if self.suppressOutbound then return end
 		if not shouldIncludeInSnapshot(instance) then return end
@@ -473,7 +465,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		-- A reparent through nil fires Removing then Added in one batch; the re-add cancels the queued delete
 		self.pendingDeletes[data.guid] = nil
 		sendInstanceUpdateDedup(instance)
-		attachListeners(instance)
+		attachListenersToIncluded(instance)
 	end
 
 	local function sendFullSnapshot(options: { includeProperties: boolean, scriptsAndDescendantsOnly: boolean }?)
@@ -481,13 +473,16 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		local includeProperties = options and options.includeProperties == true
 		local scriptsAndDescendantsOnly = options and options.scriptsAndDescendantsOnly == true
+		-- Pack snapshots end the session, so only a live sync needs listeners
+		local isLiveSync = not includeProperties and not scriptsAndDescendantsOnly
 		local includeAncestorsOfScripts: { [Instance]: boolean } = {}
 
 		if scriptsAndDescendantsOnly then
 			for _, descendant in ipairs(game:GetDescendants()) do
 				if AzulService.isScript(descendant) and shouldIncludeInSnapshot(descendant) then
 					local current: Instance? = descendant
-					while current and current ~= game do
+					-- A marked ancestor means a previous script already walked the rest of this chain
+					while current and current ~= game and not includeAncestorsOfScripts[current] do
 						if shouldIncludeInSnapshot(current) then includeAncestorsOfScripts[current] = true end
 						current = current.Parent
 					end
@@ -531,7 +526,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					or includeAncestorsOfScripts[instance] == true
 			end
 
-			if shouldIncludeInSnapshot(instance) and includeByMode then
+			-- Queued instances already passed shouldIncludeInSnapshot
+			if includeByMode then
 				local data = AzulService.instanceToData(instance, self.trackedInstances, self.guidMap, self.usedGuids, {
 					includeProperties = includeProperties,
 				})
@@ -540,6 +536,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 					self.trackedInstances[instance] = data.guid
 					self.guidMap[data.guid] = instance
+					-- Attached before the snapshot is sent, so edits right after the daemon syncs aren't missed
+					if isLiveSync then attachListenersToIncluded(instance) end
 
 					if AzulService.isScript(instance) then
 						scriptCount += 1
@@ -595,11 +593,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					)}) - stopping sync since "pack" is one-shot.`
 				)
 				self:stopSync()
+				return
 			end
 
 			self.batchingEnabled = true
 			self.batchFlushToken += 1
-			self.batchAccumulator = 0
+			-- Sends the edits made while the snapshot was being built
+			flushOutboundQueues()
 		end
 	end
 
@@ -608,14 +608,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		This is to handle the case where the daemon might send a message before it receives our handshakeStudio message, 
 		which would indicate that the daemon is alive and has received our handshake attempt.
 		]=]
+	local function completeHandshake()
+		self.handshakeComplete = true
+		self.settingsStore:markPlaceSynced()
+		if self.ui then self.ui:UpdateHandshakeState(true) end
+		if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
+	end
+
 	local function implicitHandshake()
-		if not self.handshakeComplete then
-			self.handshakeComplete = true
-			self:debugPrint("Handshake implicitly satisfied by daemon message")
-			self.settingsStore:markPlaceSynced()
-			if self.ui then self.ui:UpdateHandshakeState(true) end
-			if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
-		end
+		if self.handshakeComplete then return end
+		self:debugPrint("Handshake implicitly satisfied by daemon message")
+		completeHandshake()
 	end
 
 	-- Roblox can't change an instance's ClassName in place. Recreates
@@ -666,6 +669,38 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 
 		return instance, nil
+	end
+
+	local function trackAppliedInstances(appliedGuidMap: { [string]: Instance })
+		for guid, instance in appliedGuidMap do
+			self.guidMap[guid] = instance
+			self.trackedInstances[instance] = guid
+			attachListeners(instance)
+		end
+	end
+
+	--- Applies a one-shot build or push from the daemon, then ends the session
+	local function applyDaemonSnapshot(kind: string, progressText: string, apply: () -> ())
+		implicitHandshake()
+		self:infoPrint(`Applying {kind} snapshot from daemon`)
+		self:notify(progressText)
+		-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
+		setOutboundSuppressed(true)
+		-- Yield a frame so the notification renders before the apply blocks the thread
+		task.wait()
+
+		local ok, err: string? = pcall(apply)
+
+		setOutboundSuppressed(false)
+		if not ok then
+			warn(`[Azul]: Error applying {kind} snapshot:`, err)
+			self:notify(`Failed to apply {kind} snapshot. Check the Output for details.`, 10)
+		end
+
+		local snapshotClient = self.wsClient
+		task.delay(0.5, function()
+			if self.wsClient == snapshotClient then self:stopSync() end
+		end)
 	end
 
 	local function processMessage(message)
@@ -748,30 +783,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 			if type(message.guid) == "string" and message.guid ~= "" then targetInst = self.guidMap[message.guid] end
 
+			-- Deletes by path only when the whole path resolves, so a stale path never destroys an ancestor
 			if not targetInst and type(message.path) == "table" and #message.path > 0 then
-				local current: Instance = game
-				local resolvedFully = true
-				for index, segment in ipairs(message.path) do
-					if type(segment) ~= "string" then
-						resolvedFully = false
-						break
-					end
-					local nextNode: Instance? = nil
-					if index == 1 then
-						local okService, service = pcall(function() return game:GetService(segment) end)
-						if okService and service then nextNode = service end
-					end
-					if not nextNode then nextNode = current:FindFirstChild(segment) end
-					if not nextNode then
-						resolvedFully = false
-						break
-					end
-					current = nextNode
-				end
-				-- Only delete when the ENTIRE path resolves to the intended leaf.
-				-- If the leaf is gone (e.g. a rename produced a stale delete-by-path),
-				-- we must NOT fall back to destroying the nearest ancestor folder.
-				if resolvedFully and current ~= game then targetInst = current end
+				targetInst = InstancePathUtils.findInstanceByPath(message.path)
 			end
 
 			if targetInst and not AzulService.isProtectedRobloxContainer(targetInst) then
@@ -880,47 +894,16 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 			sendFullSnapshot(message.options)
 		elseif message.type == "buildSnapshot" then
-			implicitHandshake()
-			self:infoPrint("Applying build snapshot from daemon")
-			self:notify("Applying build...")
-			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
-			setOutboundSuppressed(true)
-			-- Yield a frame so the notification renders before the apply blocks the thread
-			task.wait()
-
-			local ok, err = pcall(function()
+			applyDaemonSnapshot("build", "Applying build...", function()
 				if message.destructive == true then wipeBuildRoots(message.data or {}) end
 
 				local created, updated, appliedGuidMap = AzulService.applySnapshotInstances(message.data)
-				for guid, instance in pairs(appliedGuidMap) do
-					self.guidMap[guid] = instance
-					self.trackedInstances[instance] = guid
-					attachListeners(instance)
-				end
+				trackAppliedInstances(appliedGuidMap)
 				self:infoPrint(`Build snapshot applied ({created} created, {updated} updated)`)
 				self:notify(`Build applied ({created} created, {updated} updated)`)
 			end)
-
-			setOutboundSuppressed(false)
-			if not ok then
-				warn("[Azul]: Error applying build snapshot: ", err)
-				self:notify("Failed to apply build snapshot. Check the Output for details.", 10)
-			end
-
-			local snapshotClient = self.wsClient
-			task.delay(0.5, function()
-				if self.wsClient == snapshotClient then self:stopSync() end
-			end)
 		elseif message.type == "pushSnapshot" then
-			implicitHandshake()
-			self:infoPrint("Applying push snapshot from daemon")
-			self:notify("Pushing...")
-			-- Suppressed before the yield so a disconnect during it waits for the apply instead of stopping the session
-			setOutboundSuppressed(true)
-			-- Yield a frame so the notification renders before the apply blocks the thread
-			task.wait()
-
-			local ok, err = pcall(function()
+			applyDaemonSnapshot("push", "Pushing...", function()
 				for _, mapping in ipairs(message.mappings or {}) do
 					local destination = mapping.destination or {}
 					if #destination == 0 then
@@ -934,16 +917,31 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 						)}`
 					)
 
-					local targetContainer = AzulService.getOrCreatePath(destination)
+					-- The snapshot defines the destination itself when its source has an init script
+					local instances: { AzulService.InstanceData } = mapping.instances or {}
+					local destinationRoot: AzulService.InstanceData? = nil
+					for _, item in instances do
+						if
+							#item.path == #destination
+							and table.concat(item.path, "\0") == table.concat(destination, "\0")
+						then
+							destinationRoot = item
+							break
+						end
+					end
+
+					local targetContainer = if destinationRoot and #destination >= 2
+						then AzulService.getOrCreateDestinationRoot(
+							destination,
+							destinationRoot.className,
+							mapping.destructive == true
+						)
+						else AzulService.getOrCreatePath(destination)
 					if mapping.destructive then wipeChildren(targetContainer) end
 
 					local created, updated, appliedGuidMap =
-						AzulService.applySnapshotInstances(mapping.instances or {}, mapping.destination)
-					for guid, instance in pairs(appliedGuidMap) do
-						self.guidMap[guid] = instance
-						self.trackedInstances[instance] = guid
-						attachListeners(instance)
-					end
+						AzulService.applySnapshotInstances(instances, mapping.destination)
+					trackAppliedInstances(appliedGuidMap)
 					self:infoPrint(
 						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
 					)
@@ -951,17 +949,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
 					)
 				end
-			end)
-
-			setOutboundSuppressed(false)
-			if not ok then
-				warn("[Azul]: Error applying push snapshot", err)
-				self:notify("Failed to apply push snapshot. Check the Output for details.", 10)
-			end
-
-			local snapshotClient = self.wsClient
-			task.delay(0.5, function()
-				if self.wsClient == snapshotClient then self:stopSync() end
 			end)
 		elseif message.type == "requestPushConfig" then
 			sendDaemonConfig(true)
@@ -984,14 +971,11 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 
 			if not self.handshakeComplete then
-				self.handshakeComplete = true
 				self:debugPrint("Handshake acknowledged by daemon")
 				self:infoPrint("Handshake with Daemon successful")
 				self:notify(`Connected to Daemon at {self.config.WS_URL}`)
 				sendDaemonConfig()
-				self.settingsStore:markPlaceSynced()
-				if self.ui then self.ui:UpdateHandshakeState(true) end
-				if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
+				completeHandshake()
 			end
 		elseif message.type == "daemonDisconnect" then
 			if not self.disconnectRequested then self:infoPrint("Daemon is shutting down; disconnecting plugin") end
@@ -1096,28 +1080,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				return
 			end
 
-			-- Handshake succeeded: now set up per-instance listeners.
-			-- Deferred so the handshake ack can finish processing first.
-			task.defer(function()
-				local ok, err = pcall(function()
-					local function setupListeners(parent)
-						for _, child in ipairs(parent:GetChildren()) do
-							attachListeners(child)
-							setupListeners(child)
-						end
-					end
-
-					for _, service in ipairs(game:GetChildren()) do
-						setupListeners(service)
-						task.wait()
-					end
-				end)
-				if not ok then
-					warn("[Azul]: Error during listener setup:", err)
-					self:stopSync()
-				end
-			end)
-
 			local descendantAddedConnection = game.DescendantAdded:Connect(function(instance)
 				if self.syncEnabled then onInstanceAdded(instance) end
 			end)
@@ -1174,27 +1136,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			return
 		end
 
-		local heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
-			if self.syncEnabled then
-				local now = os.time()
-				if now - self.lastHeartbeat > safeGetNumber(self.config.HEARTBEAT_INTERVAL, 30) then
-					if not sendMessage("ping", {}) then
-						warn("[Azul]: Lost connection to daemon")
-						self:stopSync()
-						return
-					end
-					self.lastHeartbeat = now
-				end
+		local heartbeatConnection = RunService.Heartbeat:Connect(function()
+			if not self.syncEnabled then return end
 
-				if self.batchingEnabled then
-					-- Batch flush uses an idle timer; heartbeat just keeps the client alive
-				else
-					self.batchAccumulator += dt
-					if self.batchAccumulator >= INITIAL_BATCH_INTERVAL then
-						self.batchAccumulator -= INITIAL_BATCH_INTERVAL
-						flushOutboundQueues()
-					end
+			local now = os.time()
+			if now - self.lastHeartbeat > safeGetNumber(self.config.HEARTBEAT_INTERVAL, 30) then
+				if not sendMessage("ping", {}) then
+					warn("[Azul]: Lost connection to daemon")
+					self:stopSync()
+					return
 				end
+				self.lastHeartbeat = now
 			end
 		end)
 		table.insert(self.connections, heartbeatConnection)
@@ -1245,12 +1197,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		self.trackedInstances = {}
 		self.guidMap = {}
-		self.batchAccumulator = 0
 		table.clear(self.listenerAttachedInstances)
 		table.clear(self.pendingInstanceUpdates)
 		table.clear(self.pendingScriptChanges)
-		table.clear(self.pendingScriptChangeReady)
-		table.clear(self.scriptChangeDebounceTokenByGuid)
 		table.clear(self.pendingDeletes)
 		table.clear(self.patchedSources)
 
