@@ -68,7 +68,6 @@ const uiCallbacks: azulApp.CallbackFunctions = {
 		)
 		Config[key] = value
 		settingsStore:saveSettings() -- Playtest DataModels read settings when they start
-		if key == "SERVICE_LIST" then session:rebuildServiceSet() end
 		if key == "AUTO_CONNECT" then
 			if value then
 				session:startAutoConnect()
@@ -88,12 +87,7 @@ const uiCallbacks: azulApp.CallbackFunctions = {
 }
 
 local uiHelpers: azulApp.HelperFunctions = {
-	rebuildServiceSet = function() session:rebuildServiceSet() end,
-
-	openPlaceConfig = function()
-		local ScriptEditorService = game:GetService("ScriptEditorService")
-		ScriptEditorService:OpenScriptDocumentAsync(PlaceConfig.getOrCreate())
-	end,
+	openPlaceConfig = PlaceConfig.open,
 }
 
 --[=[
@@ -144,4 +138,3 @@ else
 end
 
 session:debugPrint("Debug mode is enabled!")
-session:debugPrint(`Service list type is set to: "{Config.LIST_TYPE}"`)

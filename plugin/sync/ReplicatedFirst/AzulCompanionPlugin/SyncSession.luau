@@ -18,7 +18,9 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 local AzulService = require("./AzulService")
 local Enums = require("./Enums")
 local InstancePathUtils = require("./InstancePathUtils")
+local LegacyFilters = require("./LegacyFilters")
 local Logger = require("./Logger")
+local PlaceConfig = require("./PlaceConfig")
 local Serializer = require("./Serializer")
 local SettingsStore = require("./SettingsStore")
 local WebSocketClient = require("./WebSocketClient")
@@ -35,6 +37,8 @@ type PendingScriptChange = {
 	payload: ScriptChangePayload,
 	ready: boolean,
 }
+
+type NotificationAction = { Text: string, Activated: () -> () }
 
 export type SyncSession = {
 	-- Constructor fields
@@ -59,7 +63,8 @@ export type SyncSession = {
 	pendingDeletes: { [string]: boolean },
 	batchingEnabled: boolean,
 	batchFlushToken: number,
-	serviceSet: { [string]: boolean },
+	placeConfig: { [string]: any },
+	syncRules: PlaceConfig.SyncRules,
 	listenerAttachedInstances: { [Instance]: boolean },
 	handshakeComplete: boolean,
 	disconnectRequested: boolean,
@@ -73,8 +78,7 @@ export type SyncSession = {
 	setUI: (self: SyncSession, ui: any) -> (),
 	debugPrint: (self: SyncSession, ...any) -> (),
 	infoPrint: (self: SyncSession, ...any) -> (),
-	notify: (self: SyncSession, text: string, timeout: number?) -> (),
-	rebuildServiceSet: (self: SyncSession) -> (),
+	notify: (self: SyncSession, text: string, timeout: number?, actions: { NotificationAction }?) -> (),
 	startAutoConnect: (self: SyncSession) -> (),
 	stopAutoConnect: (self: SyncSession) -> (),
 	markPlaceSynced: (self: SyncSession) -> (),
@@ -86,12 +90,6 @@ export type SyncSession = {
 }
 
 -- Constants
-local PUSH_CONFIG_PATH = {
-	"ServerStorage",
-	"Azul",
-	"Config",
-}
-
 local DISCONNECT_TIMEOUT = 45 -- Seconds to wait for the Daemon to pack & disconnect; longer than its own 30s pack timeout
 
 --- Daemon and plugin only have to agree on major.minor; patch releases stay compatible.
@@ -110,11 +108,9 @@ end
 function SyncSession:infoPrint(...) Logger.info("[Azul]:", ...) end
 
 --- Shows a pop-up notification in the UI, if one is attached.
-function SyncSession:notify(text: string, timeout: number?)
-	if self.ui then self.ui:Notify(text, timeout) end
+function SyncSession:notify(text: string, timeout: number?, actions: { NotificationAction }?)
+	if self.ui then self.ui:Notify(text, timeout, actions) end
 end
-
-function SyncSession:rebuildServiceSet() AzulService.rebuildServiceSet(self.serviceSet) end
 
 function SyncSession:setUI(ui) self.ui = ui end
 
@@ -143,7 +139,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.batchingEnabled = false
 	self.batchFlushToken = 0
-	self.serviceSet = {}
+	self.placeConfig = {}
+	self.syncRules = PlaceConfig.parseSyncRules(nil) :: PlaceConfig.SyncRules
 	self.listenerAttachedInstances = {}
 	self.handshakeComplete = false
 	self.disconnectRequested = false
@@ -152,11 +149,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	self._autoConnectThread = nil
 	self._handshakeBindable = Instance.new("BindableEvent")
 
-	self:rebuildServiceSet()
-
 	local function shouldIncludeInSnapshot(instance)
 		if not instance then return false end
-		return not AzulService.isExcluded(instance, self.serviceSet)
+		return not AzulService.isExcluded(instance, self.syncRules)
 	end
 
 	local function sendMessage(messageTypeOrPayload: string | { any }, data: any?)
@@ -320,7 +315,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	local function shouldSync(instance)
 		if not instance then return false end
 		if not AzulService.isScript(instance) then return false end
-		return not AzulService.isExcluded(instance, self.serviceSet)
+		return not AzulService.isExcluded(instance, self.syncRules)
 	end
 
 	local function onScriptChanged(changedScript: Script | LocalScript | ModuleScript)
@@ -385,20 +380,42 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 	end
 
-	local function sendDaemonConfig(warnOnFail: boolean?)
-		local configPayload, err = AzulService.readPushConfig(PUSH_CONFIG_PATH)
-		if not configPayload then
-			if warnOnFail then
-				warn(`[Azul]: daemon config unavailable: {err}`)
-			else
-				self:debugPrint(`daemon config unavailable: {err}`)
+	--- Loads the place config, or returns false after telling the user why syncing with it isn't safe
+	local function loadPlaceConfig(): boolean
+		local openConfigAction: NotificationAction = { Text = "Open Config", Activated = PlaceConfig.open }
+
+		local placeConfig, loadError = PlaceConfig.load()
+		local syncRules, rulesError = PlaceConfig.parseSyncRules(if placeConfig then placeConfig.sync else nil)
+		if not placeConfig or not syncRules then
+			warn(`[Azul]: Can't connect, the place config has an error: {loadError or rulesError}`)
+			self:notify(
+				"Can't connect: the place config has an error. Check the Output for details.",
+				15,
+				{ openConfigAction }
+			)
+			return false
+		end
+
+		-- Syncing with other rules than before could delete files of instances that are no longer included
+		local legacySnippet = if placeConfig.sync == nil then LegacyFilters.getSyncSnippet(self.settingsStore) else nil
+		if legacySnippet then
+			warn("[Azul]: Can't connect yet, your custom filters have to be moved to the place config")
+			if self.ui then
+				self.ui:OpenFilterMigration(legacySnippet, {
+					onOpenConfig = PlaceConfig.open,
+					onDiscard = function() LegacyFilters.discard(self.settingsStore) end,
+				})
 			end
 			return false
 		end
 
-		return sendMessage("pushConfig", {
-			config = configPayload,
-		})
+		self.placeConfig = placeConfig
+		self.syncRules = syncRules
+		return true
+	end
+
+	local function sendDaemonConfig()
+		sendMessage("pushConfig", { config = AzulService.toDaemonConfig(self.placeConfig) })
 	end
 
 	local function onInstanceRemoved(instance)
@@ -951,7 +968,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				end
 			end)
 		elseif message.type == "requestPushConfig" then
-			sendDaemonConfig(true)
+			sendDaemonConfig()
 		elseif message.type == "handshakeAck" then
 			local daemonVersion = message.version
 			if
@@ -1068,6 +1085,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			if not self._suppressAutoConnectLogs then
 				self:infoPrint(`Connected to WebSocket at: {self.config.WS_URL}`)
 			end
+
+			if not loadPlaceConfig() then
+				self:stopAutoConnect()
+				self:stopSync()
+				return
+			end
+
 			local handshakeResult = tryHandshake()
 
 			if not handshakeResult then
@@ -1225,7 +1249,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self.ui:SetSettingsScope(self.settingsStore:getScope())
 			self.ui:UpdateConfig()
 		end
-		self:rebuildServiceSet()
 
 		local scopeLabel = if self.settingsStore:getScope() == Enums.scope.GLOBAL then "Global" else "Project"
 		self:infoPrint(`Settings scope set to {scopeLabel}`)

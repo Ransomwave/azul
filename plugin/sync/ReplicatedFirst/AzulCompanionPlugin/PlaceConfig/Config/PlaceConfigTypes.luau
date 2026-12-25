@@ -21,7 +21,21 @@ export type PackOnExit = {
 	outputPath: string?,
 }
 
+--- What gets synced, packed and built for this place. A list that isn't set uses Azul's default.
+export type SyncRules = {
+	--- Services to sync. Defaults to Workspace, Lighting, ReplicatedFirst, ReplicatedStorage, ServerScriptService,
+	--- ServerStorage, StarterGui, StarterPack, StarterPlayer and SoundService.
+	services: { string }?,
+	--- Instances to leave out along with their descendants, i.e. { "Workspace.Map.Generated" }.
+	--- Defaults to { "ServerStorage.RecPlugins", "Workspace.Surface Converter Storage" }, which are managed by other plugins.
+	excludedPaths: { string }?,
+	--- ClassNames to leave out along with their descendants. Defaults to { "KeyframeSequence" }.
+	excludedClasses: { string }?,
+}
+
 export type Config = {
+	--- Changes apply the next time the plugin connects
+	sync: SyncRules?,
 	pushMappings: { PushMapping }?,
 	--- Packs the place when disconnecting from the plugin, or when stopping the Daemon with Ctrl+C while Studio is connected
 	packOnExit: PackOnExit?,

@@ -4,14 +4,12 @@ AzulService.VERSION = "2.7.0"
 
 -- Services
 local ScriptEditorService = game:GetService("ScriptEditorService")
-local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 
 -- Modules
 local InstancePathUtils = require("./InstancePathUtils")
 local Serializer = require("./Serializer")
 local Config = require("./Config")
-local Enums = require("./Enums")
 local PlaceConfig = require("./PlaceConfig")
 
 -- Logging helpers
@@ -46,23 +44,12 @@ function AzulService.getSyncedRunContext(instance: Instance): string?
 	return nil
 end
 
---[=[
-	Utility: Rebuild service set from config
-	@param serviceSet { [string]: boolean } - The service set to rebuild
-]=]
-function AzulService.rebuildServiceSet(serviceSet)
-	table.clear(serviceSet)
-	for _, name in Config.SERVICE_LIST do
-		serviceSet[name] = true
-	end
-end
-
 --- Utility: Check if instance should be excluded from sync
-function AzulService.isExcluded(instance: Instance, serviceSet: { [string]: boolean })
+function AzulService.isExcluded(instance: Instance, syncRules: PlaceConfig.SyncRules): boolean
 	if not instance then return true end
 
 	local fullName = instance:GetFullName()
-	for _, excludedPath in Config.EXCLUDED_PARENTS do
+	for _, excludedPath in syncRules.excludedPaths do
 		local isUnderExcludedPath = fullName:sub(1, #excludedPath + 1) == `{excludedPath}.`
 		if fullName == excludedPath or isUnderExcludedPath then return true end
 	end
@@ -70,27 +57,13 @@ function AzulService.isExcluded(instance: Instance, serviceSet: { [string]: bool
 	-- Walk up to the service
 	local current: Instance? = instance
 	while current do
-		-- Is it an ignored ClassName?
-		for _, className in Config.IGNORED_CLASSES do
-			if current.ClassName == className then return true end
-		end
+		if syncRules.excludedClasses[current.ClassName] then return true end
 
 		if current.Parent == game then
 			-- Players' descendants are runtime Player objects that can't be rebuilt (WritePlayer), so only the service itself is kept
 			if current ~= instance and current.ClassName == "Players" then return true end
 
-			-- Handle whitelist/blacklist logic based on the service set
-			local inList = serviceSet[current.Name] ~= nil
-
-			if Config.LIST_TYPE == Enums.listType.WHITELIST then
-				-- Whitelist: only allow services in the list
-				-- debugPrint(`Included {instance} in whitelist`)
-				return not inList
-			else
-				-- Blacklist: exclude services in the list
-				-- debugPrint(`Excluded {instance} in blacklist`)
-				return inList
-			end
+			return not syncRules.services[current.Name]
 		end
 		current = current.Parent
 	end
@@ -708,41 +681,8 @@ function AzulService.applySnapshotInstances(
 	return created, updated, resolvedInstancesByGuid
 end
 
---- Find the push config ModuleScript
-function AzulService.findPushConfigModule(pushConfigPath: { string }): ModuleScript?
-	local current = InstancePathUtils.findInstanceByPath(pushConfigPath)
-
-	if current and current:IsA("ModuleScript") then return current :: ModuleScript end
-
-	return nil
-end
-
---- Read and validate push config from ModuleScript
-function AzulService.readPushConfig(pushConfigPath: { string }): ({ [string]: any }?, string?)
-	local module = AzulService.findPushConfigModule(pushConfigPath)
-	if not module then return nil, "Push config ModuleScript not found" end
-	PlaceConfig.ensureTypes(module)
-
-	-- Clone module to force require to refresh data
-	local moduleClone = module:Clone()
-	moduleClone.Parent = module.Parent
-	module:Destroy()
-	module = moduleClone
-	--
-
-	local ok, data = pcall(require, module)
-	if not ok then return nil, `Failed to require push config: {data}` end
-
-	if type(data) ~= "table" then return nil, "Push config is not a table" end
-
-	debugPrint(`Push config loaded from {module}: {HttpService:JSONEncode(data)}`)
-
-	for key in data do
-		if not PlaceConfig.KNOWN_KEYS[key] then
-			warn(`[Azul]: Unknown key "{tostring(key)}" in {module:GetFullName()} is ignored`)
-		end
-	end
-
+--- Validates the daemon's part of the place config and converts it to the daemon's format
+function AzulService.toDaemonConfig(data: { [string]: any }): { [string]: any }
 	local mappings = {}
 	if type(data.pushMappings) == "table" then
 		for _, entry in data.pushMappings do
@@ -767,7 +707,7 @@ function AzulService.readPushConfig(pushConfigPath: { string }): ({ [string]: an
 		end
 	end
 
-	local configPayload = {
+	return {
 		mappings = mappings,
 		port = data.port,
 		debugMode = data.debugMode,
@@ -782,17 +722,6 @@ function AzulService.readPushConfig(pushConfigPath: { string }): ({ [string]: an
 			}
 			else nil,
 	}
-
-	return configPayload, nil
-end
-
-function AzulService.parseCommaSeparatedList(str: string): { string }
-	local result = {}
-	for segment in str:gmatch("([^,]+)") do
-		local trimmed = segment:match("^%s*(.-)%s*$")
-		if trimmed and trimmed ~= "" then table.insert(result, trimmed) end
-	end
-	return result
 end
 
 return AzulService

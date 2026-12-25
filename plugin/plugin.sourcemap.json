@@ -148,6 +148,13 @@
                           "filePaths": [
                             "sync/ReplicatedFirst/AzulCompanionPlugin/App/Components/Plugin/Widget.luau"
                           ]
+                        },
+                        {
+                          "name": "Window",
+                          "className": "ModuleScript",
+                          "filePaths": [
+                            "sync/ReplicatedFirst/AzulCompanionPlugin/App/Components/Plugin/Window.luau"
+                          ]
                         }
                       ]
                     },
@@ -292,6 +299,13 @@
               "className": "ModuleScript",
               "filePaths": [
                 "sync/ReplicatedFirst/AzulCompanionPlugin/InstancePathUtils.luau"
+              ]
+            },
+            {
+              "name": "LegacyFilters",
+              "className": "ModuleScript",
+              "filePaths": [
+                "sync/ReplicatedFirst/AzulCompanionPlugin/LegacyFilters.luau"
               ]
             },
             {
