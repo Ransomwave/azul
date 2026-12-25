@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Daemon
+
+- Fix: Packing no longer writes plugin scripts (`.plugin.luau`) as a second `.server.luau` file.
+
 ## [2.7.0]
 
 ### Daemon

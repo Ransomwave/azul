@@ -105,6 +105,41 @@ test("PackCommand.buildSourcemap produces _azul metadata, packed properties, and
   }
 });
 
+test("PackCommand writes Plugin RunContext scripts as .plugin.luau", async () => {
+  const prevSyncDir = config.syncDir;
+  const tmp = tmpDir("azul-pack-plugin-");
+  config.syncDir = tmp;
+
+  const pack = new PackCommand({});
+  try {
+    (pack as any).buildSourcemap([
+      {
+        guid: "rf",
+        className: "ReplicatedFirst",
+        name: "ReplicatedFirst",
+        path: ["ReplicatedFirst"],
+      },
+      {
+        guid: "gPlugin",
+        className: "Script",
+        name: "MyPlugin",
+        path: ["ReplicatedFirst", "MyPlugin"],
+        parentGuid: "rf",
+        source: "print(1)",
+        runContext: "Plugin",
+      },
+    ]);
+
+    assert.deepEqual(fs.readdirSync(path.join(tmp, "ReplicatedFirst")), [
+      `MyPlugin.plugin${config.scriptExtension}`,
+    ]);
+  } finally {
+    await (pack as any).ipc.close();
+    config.syncDir = prevSyncDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("PackCommand overwrites whatever is already at the output path instead of merging", async () => {
   const prevSyncDir = config.syncDir;
   const tmp = tmpDir("azul-pack-test-");

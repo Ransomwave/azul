@@ -151,14 +151,7 @@ export class PackCommand {
       placeId,
       scriptsAndDescendantsOnly: this.scriptsAndDescendantsOnly,
       resolveScriptPath: (item) => {
-        const treeNode: TreeNode = {
-          guid: item.guid,
-          className: item.className,
-          name: item.name,
-          path: item.path,
-          source: item.source,
-          children: new Map(),
-        };
+        const treeNode: TreeNode = { ...item, children: new Map() };
 
         fileWriter.writeScript(treeNode);
 
