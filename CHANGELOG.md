@@ -5,6 +5,7 @@
 ### Daemon
 
 - Fix: Packing no longer writes plugin scripts (`.plugin.luau`) as a second `.server.luau` file.
+- Fix: Same-named plugin scripts in the same folder are no longer read back as ModuleScripts.
 
 ### Plugin
 

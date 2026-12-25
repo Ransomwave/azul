@@ -310,7 +310,7 @@ export class FileWriter {
     }
 
     const stem = baseFileName.slice(0, -ext.length);
-    const classSuffixMatch = stem.match(/(\.(?:server|client|module))$/);
+    const classSuffixMatch = stem.match(/(\.(?:server|plugin|client|module))$/);
     if (classSuffixMatch) {
       const classSuffix = classSuffixMatch[1];
       const rawName = stem.slice(0, -classSuffix.length);

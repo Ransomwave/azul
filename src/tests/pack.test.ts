@@ -128,11 +128,25 @@ test("PackCommand writes Plugin RunContext scripts as .plugin.luau", async () =>
         source: "print(1)",
         runContext: "Plugin",
       },
+      {
+        guid: "gPlugin2",
+        className: "Script",
+        name: "MyPlugin",
+        path: ["ReplicatedFirst", "MyPlugin"],
+        parentGuid: "rf",
+        source: "print(2)",
+        runContext: "Plugin",
+      },
     ]);
 
-    assert.deepEqual(fs.readdirSync(path.join(tmp, "ReplicatedFirst")), [
-      `MyPlugin.plugin${config.scriptExtension}`,
-    ]);
+    const files = fs.readdirSync(path.join(tmp, "ReplicatedFirst"));
+    assert.equal(files.length, 2);
+    for (const file of files) {
+      assert.ok(
+        file.endsWith(`.plugin${config.scriptExtension}`),
+        `${file} keeps the .plugin suffix`,
+      );
+    }
   } finally {
     await (pack as any).ipc.close();
     config.syncDir = prevSyncDir;
