@@ -154,8 +154,9 @@ function PlaceConfig.parseSyncRules(sync: any): (SyncRules?, string?)
 
 	local services: { string } = sync.services or PlaceConfig.DEFAULT_SYNC.services
 	for _, service in services do
-		local isService = pcall(function() return game:FindService(service) end)
-		if not isService then return nil, `"{service}" in \`sync.services\` isn't a service` end
+		-- Errors for unknown names, and returns nil for classes that aren't services
+		local ok, instance = pcall(function() return game:GetService(service) end)
+		if not ok or not instance then return nil, `"{service}" in \`sync.services\` isn't a service` end
 	end
 
 	return {

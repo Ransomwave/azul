@@ -10,6 +10,9 @@ local SettingsStore = require("./SettingsStore")
 
 local LEGACY_KEYS = { "LIST_TYPE", "SERVICE_LIST", "EXCLUDED_PARENTS", "IGNORED_CLASSES" }
 local FIRST_DEFAULT_EXCLUDED_PARENTS = { "ServerStorage.RecPlugins" }
+--- Services that a blacklist synced too, although they aren't in the defaults
+local NON_DEFAULT_SERVICES =
+	{ "Teams", "MaterialService", "TextChatService", "Chat", "LocalizationService", "TestService" }
 
 local function haveSameItems(first: { string }, second: { string }): boolean
 	if #first ~= #second then return false end
@@ -39,6 +42,11 @@ function LegacyFilters.getSyncSnippet(settingsStore: SettingsStore.SettingsStore
 		local allowedServices = {}
 		for _, service in defaults.services do
 			if not table.find(services, service) then table.insert(allowedServices, service) end
+		end
+		for _, service in NON_DEFAULT_SERVICES do
+			local instance = game:FindService(service)
+			local isUsed = instance and #instance:GetChildren() > 0
+			if isUsed and not table.find(services, service) then table.insert(allowedServices, service) end
 		end
 		table.insert(lines, `	-- Your blacklist was: {table.concat(services, ", ")}`)
 		table.insert(lines, "	-- Only the services listed here are synced, so add any others that you need")

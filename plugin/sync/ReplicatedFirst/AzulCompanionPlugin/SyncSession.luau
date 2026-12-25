@@ -1081,7 +1081,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 			if not loadPlaceConfig() then
 				self:stopAutoConnect()
-				self:stopSync()
+				self:stopSync(true) -- The Daemon exits on a disconnect request, but the user still needs it to connect again
 				return
 			end
 
