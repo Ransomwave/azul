@@ -13,6 +13,7 @@
   - Lists that aren't set use Azul's defaults.
 - Change: Removed the service blacklist. To leave out a service, add it to `excludedPaths` (e.g. `"SoundService"`).
 - Change: The plugin no longer connects if the place config has an error, instead of ignoring the config.
+- Fix: Destructive builds and pushes no longer delete excluded instances (e.g. `KeyframeSequence`s), which packs don't contain and couldn't bring back. The parents they're in are kept too.
 - Fix: Connecting no longer replaces the place config's ModuleScript, which closed it in the script editor.
 
 ## [2.7.0]

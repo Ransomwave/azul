@@ -72,6 +72,40 @@ function AzulService.isExcluded(instance: Instance, syncRules: PlaceConfig.SyncR
 	return true
 end
 
+--[=[
+	Destroys everything inside `container`, except for instances excluded by path or class and the parents they're in.
+]=]
+function AzulService.wipeChildren(container: Instance, syncRules: PlaceConfig.SyncRules)
+	local excludedInstances: { [Instance]: true } = {}
+	local parentsOfExcluded: { [Instance]: true } = {}
+	for _, descendant in container:GetDescendants() do
+		local isExcluded = syncRules.excludedClasses[descendant.ClassName]
+			or table.find(syncRules.excludedPaths, descendant:GetFullName())
+		if not isExcluded then continue end
+
+		excludedInstances[descendant] = true
+		local parent = descendant.Parent
+		while parent and parent ~= container and not parentsOfExcluded[parent] do
+			parentsOfExcluded[parent] = true
+			parent = parent.Parent
+		end
+	end
+
+	local function wipe(parent: Instance)
+		for _, child in parent:GetChildren() do
+			if excludedInstances[child] or AzulService.isProtectedRobloxContainer(child) then continue end
+			if parentsOfExcluded[child] then
+				wipe(child)
+				continue
+			end
+
+			local ok, err = pcall(function() child:Destroy() end)
+			if not ok then warn(`[Azul]: Cannot destroy '{child.Name}': {err}`) end
+		end
+	end
+	wipe(container)
+end
+
 --- Utility: Get or create instance by path segments
 function AzulService.getOrCreatePath(pathSegments: { string }): Instance
 	local current: Instance = game

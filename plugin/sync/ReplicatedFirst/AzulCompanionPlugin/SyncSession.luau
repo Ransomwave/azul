@@ -342,14 +342,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		})
 	end
 
-	local function wipeChildren(container: Instance)
-		for _, child in ipairs(container:GetChildren()) do
-			if AzulService.isProtectedRobloxContainer(child) then continue end
-			local ok, err = pcall(function() child:Destroy() end)
-			if not ok then warn(`[Azul]: Cannot destroy '{child.Name}': {err}`) end
-		end
-	end
-
 	local function wipeBuildRoots(instances: { any })
 		local rootsSeen = {}
 
@@ -372,7 +364,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 
 			if rootInstance then
-				local ok, err = pcall(function() wipeChildren(rootInstance) end)
+				if AzulService.isExcluded(rootInstance, self.syncRules) then continue end
+				local ok, err = pcall(AzulService.wipeChildren, rootInstance, self.syncRules)
 				if not ok then warn(`[Azul]: Failed to wipe children for root container '{rootName}': {err}`) end
 			else
 				warn(`[Azul]: Destructive build could not find root container '{rootName}', skipping wipe`)
@@ -954,7 +947,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 							mapping.destructive == true
 						)
 						else AzulService.getOrCreatePath(destination)
-					if mapping.destructive then wipeChildren(targetContainer) end
+					if mapping.destructive then AzulService.wipeChildren(targetContainer, self.syncRules) end
 
 					local created, updated, appliedGuidMap =
 						AzulService.applySnapshotInstances(instances, mapping.destination)
