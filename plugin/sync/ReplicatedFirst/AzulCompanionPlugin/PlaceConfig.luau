@@ -19,7 +19,17 @@ local KNOWN_KEYS = {
 	packOnExit = true,
 	deleteOrphansOnConnect = true,
 	debugMode = true,
+	port = true,
+	scriptExtension = true,
+	suffixModuleScripts = true,
+	rewriteSelfRequires = true,
 }
+
+local MAX_PORT = 65535
+
+--- The config that `load` last returned and the source it came from
+local loadedSource: string? = nil
+local loadedConfig: { [string]: any }? = nil
 
 export type SyncRules = {
 	services: { [string]: boolean },
@@ -71,6 +81,21 @@ function PlaceConfig.ensureTypes(configModule: ModuleScript)
 	if not ok then warn(`[Azul]: Failed to update {types:GetFullName()}: {err}`) end
 end
 
+local function findConfigModule(): ModuleScript?
+	local azulFolder = ServerStorage:FindFirstChild("Azul")
+	local configModule = azulFolder and azulFolder:FindFirstChild("Config")
+	return if configModule and configModule:IsA("ModuleScript") then configModule else nil
+end
+
+--- Whether an instance syncs regardless of the sync rules: the place config, its types and the parents they're in
+function PlaceConfig.isAlwaysSynced(instance: Instance): boolean
+	local configModule = findConfigModule()
+	if not configModule then return false end
+
+	local isTypes = instance.Parent == configModule and instance.Name == "PlaceConfigTypes"
+	return isTypes or instance == configModule or instance:IsAncestorOf(configModule)
+end
+
 --- Finds the place config, creating it from the template if it doesn't exist
 function PlaceConfig.getOrCreate(): ModuleScript
 	local azulFolder = ServerStorage:FindFirstChild("Azul")
@@ -95,26 +120,36 @@ end
 --- Opens the place config in the script editor
 function PlaceConfig.open() ScriptEditorService:OpenScriptDocumentAsync(PlaceConfig.getOrCreate()) end
 
+local function isPort(value: any): boolean
+	return type(value) == "number" and value % 1 == 0 and value >= 1 and value <= MAX_PORT
+end
+
 --[=[
 	Reads the current contents of the place config.
 	Returns an empty table if the place has no config, or nil and the reason if the config is broken.
 ]=]
 function PlaceConfig.load(): ({ [string]: any }?, string?)
-	local azulFolder = ServerStorage:FindFirstChild("Azul")
-	local configModule = azulFolder and azulFolder:FindFirstChild("Config")
-	if not configModule or not configModule:IsA("ModuleScript") then return {}, nil end
+	local configModule = findConfigModule()
+	if not configModule then return {}, nil end
 
 	PlaceConfig.ensureTypes(configModule)
 
+	-- Auto-connect loads the config on every attempt
+	local source = ScriptEditorService:GetEditorSource(configModule) -- Includes edits that Studio hasn't applied to `Source` yet
+	if loadedConfig and source == loadedSource then return loadedConfig, nil end
+
 	-- `require` caches its result per module, so a copy is required to get the latest changes
 	local copy = configModule:Clone()
-	copy.Source = ScriptEditorService:GetEditorSource(configModule) -- Includes edits that Studio hasn't applied to `Source` yet
-	copy.Parent = azulFolder
+	copy.Source = source
+	copy.Parent = configModule.Parent
 	local ok, data = pcall(require, copy)
 	copy:Destroy()
 
 	if not ok then return nil, tostring(data) end
 	if type(data) ~= "table" then return nil, "it doesn't return a table" end
+	if data.port ~= nil and not isPort(data.port) then
+		return nil, `\`port\` must be a whole number between 1 and {MAX_PORT}`
+	end
 
 	for key in data do
 		if not KNOWN_KEYS[key] then
@@ -122,6 +157,8 @@ function PlaceConfig.load(): ({ [string]: any }?, string?)
 		end
 	end
 
+	loadedSource = source
+	loadedConfig = data
 	return data, nil
 end
 

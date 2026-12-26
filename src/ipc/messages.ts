@@ -128,6 +128,7 @@ export type DaemonMessage =
   | DaemonDisconnectMessage
   | DaemonBusyMessage
   | ErrorMessage
+  | ConnectionRejectedMessage
   | BuildSnapshotMessage
   | RequestPushConfigMessage
   | PushSnapshotMessage
@@ -193,6 +194,12 @@ export interface DaemonBusyMessage {
   type: "daemonBusy";
 }
 
+/** Sent to a Studio client whose place can't sync with this project. The connection closes right after. */
+export interface ConnectionRejectedMessage {
+  type: "connectionRejected";
+  message: string;
+}
+
 export interface ErrorMessage {
   type: "error";
   message: string;
@@ -222,6 +229,9 @@ export interface PushSnapshotMapping {
 export interface PushConfig {
   mappings: PushConfigMapping[];
   port?: number;
+  scriptExtension?: string;
+  suffixModuleScripts?: boolean;
+  rewriteSelfRequires?: boolean;
   debugMode?: boolean;
   deleteOrphansOnConnect?: boolean;
   packOnExit?: PackOnExitConfig;

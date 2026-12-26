@@ -10,12 +10,17 @@
 
 ### Method 2: Build via Azul (for contributors)
 
-You can use Azul to build the plugin directly from source code:
+You can use Azul to build the plugin directly from source code. Open a new place in Studio, then run:
 
 ```sh
-# Mount the plugin source to your local Roblox Studio
-azul push -s ./plugin -d ReplicatedFirst.AzulCompanionPlugin
+# Switch to the plugin directory
+cd plugin
+
+# Build the plugin and its place config into Studio
+azul build --from-sourcemap ./plugin.sourcemap.json
 ```
+
+The plugin's config sets the port to `8888`. Set your plugin port in Studio to match it or pass `--port <number>` to override.
 
 > [!IMPORTANT]
 > You must have **the plugin already installed in Studio** for this option to work.
@@ -35,12 +40,11 @@ cd plugin
 # Install dependencies
 embr install
 
-# After modifying dependencies, push the changes to the plugin
-azul push -s ./Packages/roblox -d ReplicatedFirst.AzulCompanionPlugin.Packages --rojo --destructive
-
-# If you have modified the properties, added, renamed, moved or deleted any scripts, you will need to pack them into a new sourcemap
-azul pack -o ./plugin.sourcemap.json
+# After modifying dependencies, push the changes to the plugin (uses the push mappings of the place config)
+azul push
 ```
+
+Changes to properties, and scripts that were added, renamed, moved or deleted, have to be packed into `plugin.sourcemap.json`. Live sync does this when you disconnect from the plugin or stop Azul with Ctrl+C.
 
 The `rbx_dom_lua` dependency is not managed by any package manager. To manage it, use the handy Node script `vendor:rbx-dom-lua`:
 

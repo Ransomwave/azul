@@ -50,6 +50,7 @@ export type SyncSession = {
 	-- State fields
 	syncEnabled: boolean,
 	wsClient: WebSocketClient.WebSocketClient?,
+	wsUrl: string,
 	trackedInstances: { [Instance]: string },
 	guidMap: { [string]: Instance },
 	usedGuids: { [string]: boolean },
@@ -70,7 +71,7 @@ export type SyncSession = {
 	disconnectRequested: boolean,
 
 	-- Methods
-	startSync: (self: SyncSession, suppressInfo: boolean?) -> (),
+	startSync: (self: SyncSession, suppressInfo: boolean?) -> boolean,
 	stopSync: (self: SyncSession, dontRelayDisconnect: boolean?) -> (),
 	requestDisconnect: (self: SyncSession) -> (),
 	reloadSourcemap: (self: SyncSession) -> (),
@@ -124,6 +125,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.syncEnabled = false
 	self.wsClient = nil
+	self.wsUrl = config.WS_URL
 	self.trackedInstances = {}
 	self.guidMap = {}
 	self.usedGuids = {}
@@ -151,7 +153,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	local function shouldIncludeInSnapshot(instance)
 		if not instance then return false end
-		return not AzulService.isExcluded(instance, self.syncRules)
+		return not AzulService.isExcluded(instance, self.syncRules) or PlaceConfig.isAlwaysSynced(instance)
 	end
 
 	local function sendMessage(messageTypeOrPayload: string | { any }, data: any?)
@@ -315,7 +317,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	local function shouldSync(instance)
 		if not instance then return false end
 		if not AzulService.isScript(instance) then return false end
-		return not AzulService.isExcluded(instance, self.syncRules)
+		return shouldIncludeInSnapshot(instance)
 	end
 
 	local function onScriptChanged(changedScript: Script | LocalScript | ModuleScript)
@@ -389,8 +391,17 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			return false
 		end
 
+		self.placeConfig = placeConfig
+		self.syncRules = syncRules
+		return true
+	end
+
+	--- Returns false after asking the user to move their old filters to the place config, if they customised them
+	local function checkLegacyFilters(): boolean
 		-- Syncing with other rules than before could delete files of instances that are no longer included
-		local legacySnippet = if placeConfig.sync == nil then LegacyFilters.getSyncSnippet(self.settingsStore) else nil
+		local legacySnippet = if self.placeConfig.sync == nil
+			then LegacyFilters.getSyncSnippet(self.settingsStore)
+			else nil
 		if legacySnippet then
 			warn("[Azul]: Can't connect yet, your custom filters have to be moved to the place config")
 			if self.ui then
@@ -401,9 +412,6 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			end
 			return false
 		end
-
-		self.placeConfig = placeConfig
-		self.syncRules = syncRules
 		return true
 	end
 
@@ -621,6 +629,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	local function completeHandshake()
 		self.handshakeComplete = true
 		self.settingsStore:markPlaceSynced()
+		self.settingsStore:setDaemonUrl(self.wsUrl)
 		if self.ui then self.ui:UpdateHandshakeState(true) end
 		if self._handshakeBindable then pcall(function() self._handshakeBindable:Fire() end) end
 	end
@@ -983,16 +992,16 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			if not self.handshakeComplete then
 				self:debugPrint("Handshake acknowledged by daemon")
 				self:infoPrint("Handshake with Daemon successful")
-				self:notify(`Connected to Daemon at {self.config.WS_URL}`)
+				self:notify(`Connected to Daemon at {self.wsUrl}`)
 				sendDaemonConfig()
 				completeHandshake()
 			end
 		elseif message.type == "daemonDisconnect" then
 			if not self.disconnectRequested then self:infoPrint("Daemon is shutting down; disconnecting plugin") end
 			self:stopSync(true)
-		elseif message.type == "daemonBusy" then
-			local text =
-				`The Daemon at {self.config.WS_URL} is already syncing another Studio session. Disconnect it first or use a different port.`
+		elseif message.type == "daemonBusy" or message.type == "connectionRejected" then
+			local text = message.message
+				or `The Daemon at {self.wsUrl} is already syncing another Studio session. Disconnect it first or use a different port.`
 			warn("[Azul]:", text)
 			self:notify(text, 15)
 			-- Retrying would just be rejected again
@@ -1048,14 +1057,21 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	function self:reloadSourcemap() sendFullSnapshot() end
 
-	function self:startSync(suppressInfo: boolean?)
+	--- Returns false if an error in the place config blocks connecting, which retrying doesn't fix
+	function self:startSync(suppressInfo: boolean?): boolean
 		if self.syncEnabled then
 			warn(`[Azul::{script}]: A Sync Session already active!`)
-			return
+			return true
 		end
 		local suppress = suppressInfo == true
 		self._suppressAutoConnectLogs = suppress
 		if not suppress then self:infoPrint("Starting sync...") end
+
+		if not loadPlaceConfig() then return false end
+		self.wsUrl = if self.placeConfig.port
+			then WebSocketClient.withPort(self.config.WS_URL, self.placeConfig.port)
+			else self.config.WS_URL
+
 		self.syncEnabled = true
 		self.batchingEnabled = false
 		self.batchFlushToken += 1
@@ -1063,7 +1079,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if self.ui then self.ui:UpdateSyncState(true) end
 		if self.ui then self.ui:UpdateHandshakeState(false) end
 
-		self.wsClient = WebSocketClient.new(self.config.WS_URL, {
+		self.wsClient = WebSocketClient.new(self.wsUrl, {
 			debugMode = self.config.DEBUG_MODE,
 			silentMode = self.config.SILENT_MODE,
 		})
@@ -1071,15 +1087,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if not self.wsClient then
 			warn("[Azul]: Failed to create WebSocket client")
 			self:stopSync()
-			return
+			return true
 		end
 
 		self.wsClient:on("connect", function()
-			if not self._suppressAutoConnectLogs then
-				self:infoPrint(`Connected to WebSocket at: {self.config.WS_URL}`)
-			end
+			if not self._suppressAutoConnectLogs then self:infoPrint(`Connected to WebSocket at: {self.wsUrl}`) end
 
-			if not loadPlaceConfig() then
+			if not checkLegacyFilters() then
 				self:stopAutoConnect()
 				self:stopSync(true) -- The Daemon exits on a disconnect request, but the user still needs it to connect again
 				return
@@ -1142,15 +1156,15 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			-- The session was stopped while connecting
 			table.clear(wsClient.messageHandlers)
 			wsClient:disconnect()
-			return
+			return true
 		end
 		if not connected then
 			if not self._suppressAutoConnectLogs then
 				warn("[Azul]: Failed to connect to daemon")
-				self:notify(`Couldn't connect to Daemon at {self.config.WS_URL}. Is it running?`, 10)
+				self:notify(`Couldn't connect to Daemon at {self.wsUrl}. Is it running?`, 10)
 			end
 			self:stopSync()
-			return
+			return true
 		end
 
 		local heartbeatConnection = RunService.Heartbeat:Connect(function()
@@ -1169,6 +1183,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		table.insert(self.connections, heartbeatConnection)
 
 		if not self._suppressAutoConnectLogs then self:infoPrint("Sync enabled") end
+		return true
 	end
 
 	--[=[
@@ -1250,7 +1265,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	-- Auto-connect control: run a background task to attempt connects and honor config
 	function self:startAutoConnect()
 		if self._autoConnectThread then return end
-		self._autoConnectThread = task.spawn(function()
+		-- Deferred so that the thread is stored before the loop can end
+		self._autoConnectThread = task.defer(function()
 			local attempts = 0
 			self:infoPrint("Auto-connect enabled")
 			self:debugPrint("AutoConnect: watchdog started")
@@ -1259,7 +1275,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				-- If not syncing, attempt to start
 				if not self.syncEnabled and not self.handshakeComplete then
 					self:debugPrint("AutoConnect: starting sync...")
-					self:startSync(true)
+					if not self:startSync(true) then break end
 				end
 
 				-- Wait for handshake or failure

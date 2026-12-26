@@ -6,7 +6,11 @@ import { IPCServer } from "./ipc/server.js";
 import { TreeManager, TreeNode } from "./fs/treeManager.js";
 import { FileWriter } from "./fs/fileWriter.js";
 import { FileWatcher } from "./fs/watcher.js";
-import { SourcemapGenerator } from "./sourcemap/generator.js";
+import {
+  SourcemapGenerator,
+  type SourcemapNode,
+  type SourcemapRoot,
+} from "./sourcemap/generator.js";
 import {
   classifyScriptFileName,
   isInitScriptFileName,
@@ -17,6 +21,7 @@ import {
 import { log } from "./util/log.js";
 import { toStudioSource } from "./util/lineEndings.js";
 import { config, initializeConfig } from "./config.js";
+import { findPlaceConfigFiles, sanitizePlaceSettings } from "./placeConfig.js";
 import type {
   FullSnapshotMessage,
   PushConfig,
@@ -33,6 +38,11 @@ import { getCurrentVersion } from "./util/versionUtils.js";
 const COALESCE_DELAY_MS = 150;
 const DEFAULT_PACK_ON_EXIT_PATH = "./game.sourcemap.json";
 const PACK_ON_EXIT_TIMEOUT_MS = 30000;
+
+interface SyncDaemonOptions {
+  /** Lets a place sync into a directory that was last synced with another one. */
+  allowPlaceChange?: boolean;
+}
 
 /**
  * Main orchestrator for the Azul daemon
@@ -53,7 +63,7 @@ export class SyncDaemon {
   // Per-place config (ServerStorage.Azul.Config) of the connected session
   private placeConfig: PushConfig | null = null;
   private placeId: number | null = null;
-  private readonly userDebugMode = config.debugMode;
+  private readonly userConfig = { ...config };
   // Receives the next fullSnapshot instead of live sync while packing, or null if Studio disconnects first
   private packSnapshotHandler:
     ((message: FullSnapshotMessage | null) => void) | null = null;
@@ -72,7 +82,7 @@ export class SyncDaemon {
   private guidToInode = new Map<string, string>();
   private readonly moveWindowMs = Math.max(500, config.fileWatchDebounce * 5);
 
-  constructor() {
+  constructor(private readonly options: SyncDaemonOptions = {}) {
     this.tree = new TreeManager();
     this.fileWriter = new FileWriter(config.syncDir);
     this.fileWatcher = new FileWatcher();
@@ -214,6 +224,16 @@ export class SyncDaemon {
   private handleFullSnapshot(data: any[], placeId?: number): void {
     log.info("Received full snapshot from Studio");
 
+    const syncedPlaceId = this.getSyncedPlaceId();
+    if (
+      syncedPlaceId &&
+      syncedPlaceId !== placeId &&
+      !this.options.allowPlaceChange
+    ) {
+      this.rejectPlace(syncedPlaceId, placeId);
+      return;
+    }
+
     // Stamp every later sourcemap write with the place, for 'azul open-studio'
     this.placeId = placeId ?? null;
     this.sourcemapGenerator.setPlaceId(placeId);
@@ -242,6 +262,42 @@ export class SyncDaemon {
     log.success(
       `Sync complete: ${stats.scriptNodes} scripts, ${stats.totalNodes} total nodes`,
     );
+  }
+
+  /**
+   * The place that the sync directory was last synced with, according to the live sourcemap.
+   * Returns null if that's unknown, or if the sourcemap describes another sync directory.
+   */
+  private getSyncedPlaceId(): number | null {
+    let sourcemap: SourcemapRoot;
+    try {
+      sourcemap = JSON.parse(fs.readFileSync(config.sourcemapPath, "utf8"));
+    } catch {
+      return null;
+    }
+
+    const scriptPath = findScriptPath(sourcemap);
+    if (!scriptPath) return null;
+
+    const fromSyncDir = path.relative(this.fileWriter.getBaseDir(), scriptPath);
+    const isInSyncDir =
+      !fromSyncDir.startsWith("..") && !path.isAbsolute(fromSyncDir);
+    return isInSyncDir ? (sourcemap._azul?.placeId ?? null) : null;
+  }
+
+  /** Disconnects a place that isn't the synced one, before it replaces the files on disk. */
+  private rejectPlace(syncedPlaceId: number, placeId?: number): void {
+    const connectedPlace = placeId ? `place ${placeId}` : "an unsaved place";
+    const reason = `This project syncs with place ${syncedPlaceId}, but ${connectedPlace} connected. Syncing it would replace the project's files.`;
+
+    log.error(
+      `${reason} Studio was disconnected. If this is intended, run Azul with --allow-place-change.`,
+    );
+    this.applyPlaceConfig(null); // Nothing to pack for this place
+    this.ipc.rejectClient(
+      `${reason} Open the right place or use a different port.`,
+    );
+    log.info(`Still running. Waiting for place ${syncedPlaceId} to connect...`);
   }
 
   /**
@@ -1219,10 +1275,17 @@ export class SyncDaemon {
    */
   private applyPlaceConfig(placeConfig: PushConfig | null): void {
     this.placeConfig = placeConfig;
+    const settings = {
+      ...this.userConfig,
+      ...sanitizePlaceSettings(placeConfig ?? {}),
+    };
+    config.scriptExtension = settings.scriptExtension;
+    config.suffixModuleScripts = settings.suffixModuleScripts;
+    config.rewriteSelfRequires = settings.rewriteSelfRequires;
     config.debugMode =
       typeof placeConfig?.debugMode === "boolean"
         ? placeConfig.debugMode
-        : this.userDebugMode;
+        : this.userConfig.debugMode;
   }
 
   private getPackOnExitPath(): string | null {
@@ -1366,6 +1429,11 @@ export class SyncDaemon {
     const deleteOrphans =
       this.placeConfig?.deleteOrphansOnConnect ?? config.deleteOrphansOnConnect;
     if (!deleteOrphans) {
+      if (findPlaceConfigFiles(this.fileWriter.getBaseDir()).length > 1) {
+        log.warn(
+          "Script files changed names, but the old ones are still in the sync directory. Delete them, or connect once with `deleteOrphansOnConnect` enabled.",
+        );
+      }
       return;
     }
 
@@ -1406,6 +1474,17 @@ export class SyncDaemon {
       );
     }
   }
+}
+
+/** Path of the first script file in a sourcemap. */
+function findScriptPath(node: SourcemapNode): string | undefined {
+  if (node.filePaths?.[0]) return node.filePaths[0];
+
+  for (const child of node.children ?? []) {
+    const scriptPath = findScriptPath(child);
+    if (scriptPath) return scriptPath;
+  }
+  return undefined;
 }
 
 // Allow direct execution (`node dist/index.js`) while preventing side effects when imported by the CLI
