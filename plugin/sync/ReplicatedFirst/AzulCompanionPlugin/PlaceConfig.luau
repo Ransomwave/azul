@@ -62,8 +62,13 @@ function PlaceConfig.ensureTypes(configModule: ModuleScript)
 	end
 
 	if not types:IsA("ModuleScript") then return end
-	if types.Source == TYPES.Source or not string.find(types.Source, TYPES_HEADER, 1, true) then return end
-	types.Source = TYPES.Source
+	local source = ScriptEditorService:GetEditorSource(types)
+	if source == TYPES.Source or not string.find(source, TYPES_HEADER, 1, true) then return end
+
+	local ok, err = pcall(function()
+		ScriptEditorService:UpdateSourceAsync(types, function() return TYPES.Source end)
+	end)
+	if not ok then warn(`[Azul]: Failed to update {types:GetFullName()}: {err}`) end
 end
 
 --- Finds the place config, creating it from the template if it doesn't exist
@@ -103,6 +108,7 @@ function PlaceConfig.load(): ({ [string]: any }?, string?)
 
 	-- `require` caches its result per module, so a copy is required to get the latest changes
 	local copy = configModule:Clone()
+	copy.Source = ScriptEditorService:GetEditorSource(configModule) -- Includes edits that Studio hasn't applied to `Source` yet
 	copy.Parent = azulFolder
 	local ok, data = pcall(require, copy)
 	copy:Destroy()
