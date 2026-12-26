@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
+  applyPlaceSettings,
   findPlaceConfigFiles,
   parsePlaceSettings,
   readPlaceSettings,
@@ -56,6 +57,16 @@ test("computed and invalid place settings are ignored", () => {
     {},
   );
   assert.deepEqual(sanitizePlaceSettings({ port: 70000 }), {});
+});
+
+test("applying place settings changes everything but the port", () => {
+  const before = { ...config };
+  try {
+    applyPlaceSettings({ port: before.port + 1, scriptExtension: ".lua" });
+    assert.deepEqual(config, { ...before, scriptExtension: ".lua" });
+  } finally {
+    Object.assign(config, before);
+  }
 });
 
 test("the newest place config file is used, under any of its names", () => {
