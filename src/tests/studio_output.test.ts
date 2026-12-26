@@ -189,6 +189,36 @@ test("rejects a second Studio client while one is connected", async () => {
   }
 });
 
+test("rejectClient tells Studio why, disconnects it and ignores what it sends", async () => {
+  const { httpServer, ipcServer, url } = await startServer();
+  const client = new WebSocket(url);
+  let received = 0;
+  ipcServer.onMessage(() => received++);
+
+  try {
+    await waitForOpen(client);
+    const message = new Promise<string>((resolve) =>
+      client.once("message", (data) => resolve(data.toString())),
+    );
+    const closed = new Promise<void>((resolve) =>
+      client.once("close", () => resolve()),
+    );
+
+    ipcServer.rejectClient("wrong place");
+    client.send(JSON.stringify({ type: "ping" }));
+
+    assert.deepEqual(JSON.parse(await message), {
+      type: "connectionRejected",
+      message: "wrong place",
+    });
+    await closed;
+    assert.equal(received, 0);
+  } finally {
+    client.terminate();
+    await stopServer(httpServer, ipcServer);
+  }
+});
+
 test("rejects playtest output while Studio is not connected", async () => {
   const { httpServer, ipcServer, url } = await startServer();
 

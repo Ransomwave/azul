@@ -4,11 +4,17 @@
 
 ### Daemon
 
+- New: The place config (`ServerStorage.Azul.Config`) can now set `port`, `scriptExtension`, `suffixModuleScripts` and `rewriteSelfRequires`, so everyone who syncs a place uses the same ones. It overrides your user config, and flags like `--port` override both.
+  - Azul reads them from the synced file before Studio connects, so they have to be plain values (e.g. `port = 8888`).
+- New: Added `azul config --place`, which opens the place config, and `azul config --json`, which prints the port and paths in effect so other tools can use them.
+- New: Live sync refuses a place other than the one the project was last synced with (e.g. two projects on the same port), instead of replacing every synced file with that place's scripts. Pass `--allow-place-change` if it's intended.
 - Fix: Packing no longer writes plugin scripts (`.plugin.luau`) as a second `.server.luau` file.
 - Fix: Same-named plugin scripts in the same folder are no longer read back as ModuleScripts.
 
 ### Plugin
 
+- New: The plugin connects to the `port` set in the place config, instead of the one in its WebSocket URL.
+- Change: The place config is loaded before connecting, and always syncs, even if the sync rules leave out `ServerStorage`.
 - Change: Sync filters moved from the plugin settings to the place config (`ServerStorage.Azul.Config`), so everyone who syncs a place uses the same ones. If you customised yours, a window helps you move them the next time you connect.
   - Example: `sync = { services = { "Workspace", "Teams" }, excludedPaths = { "Workspace.Generated" }, excludedClasses = { "KeyframeSequence" } }`
   - Lists that aren't set use Azul's defaults.

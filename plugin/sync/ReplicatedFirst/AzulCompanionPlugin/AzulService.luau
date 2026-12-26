@@ -744,6 +744,9 @@ function AzulService.toDaemonConfig(data: { [string]: any }): { [string]: any }
 	return {
 		mappings = mappings,
 		port = data.port,
+		scriptExtension = data.scriptExtension,
+		suffixModuleScripts = data.suffixModuleScripts,
+		rewriteSelfRequires = data.rewriteSelfRequires,
 		debugMode = data.debugMode,
 		deleteOrphansOnConnect = data.deleteOrphansOnConnect,
 		packOnExit = if type(data.packOnExit) == "table"

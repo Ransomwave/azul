@@ -376,6 +376,18 @@ export class IPCServer {
   }
 
   /**
+   * Disconnect the Studio client after telling the user why, ignoring anything else it sends
+   */
+  public rejectClient(message: string): void {
+    const client = this.client;
+    if (!client) return;
+
+    client.removeAllListeners("message");
+    this.send({ type: "connectionRejected", message });
+    client.close();
+  }
+
+  /**
    * Request a full snapshot from Studio
    */
   public requestSnapshot(options?: SnapshotRequestOptions): boolean {
