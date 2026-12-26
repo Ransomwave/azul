@@ -5,7 +5,7 @@ import { IPCServer } from "./ipc/server.js";
 import { FileWriter } from "./fs/fileWriter.js";
 import type { TreeNode } from "./fs/treeManager.js";
 import { config } from "./config.js";
-import { sanitizePlaceSettings } from "./placeConfig.js";
+import { applyPlaceSettings, sanitizePlaceSettings } from "./placeConfig.js";
 import { log } from "./util/log.js";
 import { compareCodePoints } from "./util/compare.js";
 import { withLineEndingsOf } from "./util/lineEndings.js";
@@ -117,7 +117,7 @@ export class PackCommand {
 
       this.ipc.onMessage((message: StudioMessage) => {
         if (message.type === "pushConfig") {
-          Object.assign(config, sanitizePlaceSettings(message.config));
+          applyPlaceSettings(sanitizePlaceSettings(message.config));
         }
         if (message.type !== "fullSnapshot") return;
         finalize(message);

@@ -21,7 +21,11 @@ import {
 import { log } from "./util/log.js";
 import { toStudioSource } from "./util/lineEndings.js";
 import { config, initializeConfig } from "./config.js";
-import { findPlaceConfigFiles, sanitizePlaceSettings } from "./placeConfig.js";
+import {
+  applyPlaceSettings,
+  findPlaceConfigFiles,
+  sanitizePlaceSettings,
+} from "./placeConfig.js";
 import type {
   FullSnapshotMessage,
   PushConfig,
@@ -1275,17 +1279,13 @@ export class SyncDaemon {
    */
   private applyPlaceConfig(placeConfig: PushConfig | null): void {
     this.placeConfig = placeConfig;
-    const settings = {
-      ...this.userConfig,
-      ...sanitizePlaceSettings(placeConfig ?? {}),
-    };
-    config.scriptExtension = settings.scriptExtension;
-    config.suffixModuleScripts = settings.suffixModuleScripts;
-    config.rewriteSelfRequires = settings.rewriteSelfRequires;
-    config.debugMode =
-      typeof placeConfig?.debugMode === "boolean"
-        ? placeConfig.debugMode
-        : this.userConfig.debugMode;
+    Object.assign(config, this.userConfig);
+    if (!placeConfig) return;
+
+    applyPlaceSettings(sanitizePlaceSettings(placeConfig));
+    if (typeof placeConfig.debugMode === "boolean") {
+      config.debugMode = placeConfig.debugMode;
+    }
   }
 
   private getPackOnExitPath(): string | null {

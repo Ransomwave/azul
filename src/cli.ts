@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { SyncDaemon } from "./index.js"; // or refactor to export the class
 import { config, getUserConfigPath, initializeConfig } from "./config.js";
 import {
+  applyPlaceSettings,
   findPlaceConfigFiles,
   readPlaceSettings,
   type PlaceSettings,
@@ -323,8 +324,7 @@ async function startProjectCommand(
 
 async function runBuild(options: BuildOptions): Promise<void> {
   const placeSettings = await startProjectCommand(options);
-  config.rewriteSelfRequires =
-    placeSettings.rewriteSelfRequires ?? config.rewriteSelfRequires;
+  applyPlaceSettings(placeSettings);
 
   if (!options.rojo && hasUserRojoProject()) {
     log.warn(
@@ -412,8 +412,7 @@ async function runBuild(options: BuildOptions): Promise<void> {
 async function runPush(options: PushOptions, sources: string[]): Promise<void> {
   const [source, ...additionalSources] = sources;
   const placeSettings = await startProjectCommand(options);
-  config.rewriteSelfRequires =
-    placeSettings.rewriteSelfRequires ?? config.rewriteSelfRequires;
+  applyPlaceSettings(placeSettings);
 
   const usePlaceConfig = options.placeConfig;
 

@@ -2,6 +2,8 @@
  * Types for communication protocol between Studio and Daemon
  */
 
+import type { PlaceSettings } from "../placeConfig.js";
+
 export type InstanceClassName =
   | "Script"
   | "LocalScript"
@@ -226,12 +228,8 @@ export interface PushSnapshotMapping {
   instances: InstanceData[];
 }
 
-export interface PushConfig {
+export interface PushConfig extends PlaceSettings {
   mappings: PushConfigMapping[];
-  port?: number;
-  scriptExtension?: string;
-  suffixModuleScripts?: boolean;
-  rewriteSelfRequires?: boolean;
   debugMode?: boolean;
   deleteOrphansOnConnect?: boolean;
   packOnExit?: PackOnExitConfig;

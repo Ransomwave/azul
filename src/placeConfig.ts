@@ -59,6 +59,11 @@ export function sanitizePlaceSettings(input: object): PlaceSettings {
   return settings;
 }
 
+/** Applies place settings over the current config, except the port, which is only read before the server starts. */
+export function applyPlaceSettings(settings: PlaceSettings): void {
+  Object.assign(config, { ...settings, port: config.port });
+}
+
 /**
  * Finds the synced files of the place config, newest first.
  * There's more than one if files from before a `scriptExtension` or `suffixModuleScripts` change were kept.
