@@ -31,6 +31,7 @@ local Components = {
 	Toolbar = require("./Components/Plugin/Toolbar"),
 	ToolbarButton = require("./Components/Plugin/ToolbarButton"),
 	Widget = require("./Components/Plugin/Widget"),
+	Window = require("./Components/Plugin/Window"),
 }
 
 local Children = fusion.Children
@@ -42,7 +43,6 @@ type Scope = fusion.Scope<typeof(fusion) & typeof(Components)>
 UI.__index = UI
 
 export type HelperFunctions = {
-	rebuildServiceSet: () -> (),
 	openPlaceConfig: () -> (),
 }
 
@@ -57,6 +57,11 @@ export type CallbackFunctions = {
 	onSourcemapReload: () -> (),
 }
 
+export type FilterMigrationCallbacks = {
+	onOpenConfig: () -> (),
+	onDiscard: () -> (),
+}
+
 type AzulUI = {
 	plugin: Plugin,
 	-- Owns every state object and instance the UI creates; cleaned up on unload
@@ -66,9 +71,9 @@ type AzulUI = {
 	LOGO: string,
 	LOGO_SYNCED: string,
 	settingsScope: string,
-	rebuildServiceSet: () -> (),
 
 	isSyncEnabled: boolean,
+	closeFilterMigration: (() -> ())?,
 
 	azulWidget: DockWidgetPluginGui,
 	notify: Notifications.Notify,
@@ -87,7 +92,6 @@ type AzulUI = {
 	syncReminders: fusion.Value<boolean>,
 	streamSoloOutput: fusion.Value<boolean>,
 	settingsScopeValue: fusion.Value<string>,
-	listTypeValue: fusion.Value<string>,
 
 	wsUrlRef: fusion.Value<TextBox?>,
 	heartbeat: fusion.Value<number>,
@@ -98,16 +102,13 @@ type AzulUI = {
 	maxReconnections: fusion.Value<number>,
 	reconnectionInterval: fusion.Value<number>,
 
-	serviceListRef: fusion.Value<TextBox?>,
-	excludedParentsRef: fusion.Value<TextBox?>,
-	ignoredClassesRef: fusion.Value<TextBox?>,
-
 	GetSyncState: (AzulUI) -> boolean,
 	UpdateSyncState: (AzulUI, boolean) -> (),
 	UpdateHandshakeState: (AzulUI, boolean) -> (),
 	UpdateConfig: (AzulUI) -> (),
 	SetSettingsScope: (AzulUI, any) -> (),
 	Notify: (AzulUI, string, number?, { Notifications.Action }?) -> (),
+	OpenFilterMigration: (AzulUI, string, FilterMigrationCallbacks) -> (),
 }
 
 UI.logo = "rbxassetid://134336592598474"
@@ -161,6 +162,7 @@ local function infoText(scope: Scope, text: string)
 		TextSize = Theme.TextSize.Small,
 		Color = Theme.Colors.TextDimmed,
 		RichText = true,
+		TextWrapped = true,
 		Size = UDim2.fromScale(1, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 	}
@@ -265,7 +267,6 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 	self.LOGO = UI.logo
 	self.LOGO_SYNCED = UI.syncedLogo
 	self.settingsScope = settingsScope
-	self.rebuildServiceSet = helpers.rebuildServiceSet
 
 	-- Track sync enabled state locally
 	self.isSyncEnabled = false
@@ -287,7 +288,6 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 	self.syncReminders = scope:Value(Config.SYNC_REMINDERS)
 	self.streamSoloOutput = scope:Value(Config.STREAM_SOLO_OUTPUT)
 	self.settingsScopeValue = scope:Value(settingsScope == Enums.scope.GLOBAL and "Global" or "Project")
-	self.listTypeValue = scope:Value(Config.LIST_TYPE == Enums.listType.WHITELIST and "Whitelist" or "Blacklist")
 
 	self.wsUrlRef = scope:Value(nil)
 	self.heartbeat = scope:Value(Config.HEARTBEAT_INTERVAL)
@@ -297,10 +297,6 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 	self.maxHandshakes = scope:Value(Config.MAX_HANDSHAKES)
 	self.maxReconnections = scope:Value(toReconnectionSlider(Config.MAX_RECONNECTIONS))
 	self.reconnectionInterval = scope:Value(Config.RECONNECTION_INTERVAL)
-
-	self.serviceListRef = scope:Value(nil)
-	self.excludedParentsRef = scope:Value(nil)
-	self.ignoredClassesRef = scope:Value(nil)
 
 	self.connectButton = scope:ToolbarButton {
 		Toolbar = scope:Toolbar {
@@ -490,51 +486,6 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 									end,
 								}),
 							}),
-							section(scope, "Filters", {
-								scope:Text {
-									Text = "List Type",
-									TextSize = Theme.TextSize.Small,
-									Color = Theme.Colors.TextDimmed,
-									AutomaticSize = Enum.AutomaticSize.XY,
-								},
-								scope:OptionSelector {
-									Options = { "Whitelist", "Blacklist" },
-									Value = self.listTypeValue,
-									Selected = function(option)
-										self.callbacks.onConfigChanged(
-											"LIST_TYPE",
-											option == "Whitelist" and Enums.listType.WHITELIST
-												or Enums.listType.BLACKLIST
-										)
-									end,
-								},
-								labeledInput(scope, "Service List (comma-separated)", self.serviceListRef, {
-									Text = table.concat(Config.SERVICE_LIST, ", "),
-									-- MultiLine = true,
-									BoxSize = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium * 2),
-									Finished = function(text)
-										local items = AzulService.parseCommaSeparatedList(text)
-										self.callbacks.onConfigChanged("SERVICE_LIST", items)
-									end,
-								}),
-								labeledInput(scope, "Excluded Parents (comma-separated)", self.excludedParentsRef, {
-									Text = table.concat(Config.EXCLUDED_PARENTS, ", "),
-									-- MultiLine = true,
-									BoxSize = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium * 2),
-									Finished = function(text)
-										local items = AzulService.parseCommaSeparatedList(text)
-										self.callbacks.onConfigChanged("EXCLUDED_PARENTS", items)
-									end,
-								}),
-								labeledInput(scope, "Ignored ClassNames (comma-separated)", self.ignoredClassesRef, {
-									Text = table.concat(Config.IGNORED_CLASSES, ", "),
-									BoxSize = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium * 2),
-									Finished = function(text)
-										local items = AzulService.parseCommaSeparatedList(text)
-										self.callbacks.onConfigChanged("IGNORED_CLASSES", items)
-									end,
-								}),
-							}),
 							section(scope, "UI", {
 								labeledToggle(scope, "Notifications", self.notifications, function(newValue)
 									Config.NOTIFICATIONS = newValue
@@ -563,6 +514,10 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 									Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium),
 									Activated = function() helpers.openPlaceConfig() end,
 								},
+								infoText(
+									scope,
+									"Sync rules, push mappings and other settings shared by everyone who syncs this Place."
+								),
 							}),
 							scope:Text {
 								Text = `Azul Plugin v{AzulService.VERSION}`,
@@ -600,7 +555,10 @@ function UI:UpdateSyncState(enabled: boolean)
 	if not enabled then self.handshakeComplete:set(false) end
 end
 
-function UI:UpdateHandshakeState(complete: boolean) self.handshakeComplete:set(complete) end
+function UI:UpdateHandshakeState(complete: boolean)
+	self.handshakeComplete:set(complete)
+	if complete and self.closeFilterMigration then self.closeFilterMigration() end
+end
 
 --[=[
 	Shows a pop-up notification for `timeout` seconds with optional `actions` buttons, unless notifications are disabled.
@@ -608,6 +566,85 @@ function UI:UpdateHandshakeState(complete: boolean) self.handshakeComplete:set(c
 function UI:Notify(text: string, timeout: number?, actions: { Notifications.Action }?)
 	if not Config.NOTIFICATIONS then return end
 	self.notify(text, timeout, Config.NOTIFICATION_SOUNDS, actions)
+end
+
+--[=[
+	Opens a window that asks the user to move their old filters, given as a `sync` section, to the place config.
+	It closes once the plugin connects.
+]=]
+function UI:OpenFilterMigration(syncSnippet: string, callbacks: FilterMigrationCallbacks)
+	if self.closeFilterMigration then self.closeFilterMigration() end
+
+	local scope = self.scope:innerScope()
+
+	local function paragraph(text: string)
+		return scope:Text {
+			Text = text,
+			TextSize = Theme.TextSize.Medium,
+			TextWrapped = true,
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+		}
+	end
+
+	local snippetBox: TextBox
+	snippetBox = scope:Input {
+		Text = syncSnippet,
+		FontFace = Theme.Fonts.Mono,
+		TextSize = Theme.TextSize.Small,
+		TextEditable = false,
+		TextWrapped = true,
+		MultiLine = true,
+		Size = UDim2.fromScale(1, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Started = function()
+			snippetBox.SelectionStart = 1
+			snippetBox.CursorPosition = #syncSnippet + 1
+		end,
+	}
+
+	local closeWindow = scope:Window {
+		Id = "AzulFilterMigration",
+		Title = "Azul - Move Your Filters",
+		Size = Vector2.new(520, 460),
+		MinimumSize = Vector2.new(400, 300),
+		Content = {
+			paragraph(
+				"Filters are now part of the place config, so everyone who syncs this Place uses the same ones. Azul won't connect until yours are moved."
+			),
+			paragraph("1. Click the text below and copy it."),
+			scope:Box {
+				Size = UDim2.fromScale(1, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				[Children] = {
+					scope:Padding { Padding = Theme.Padding },
+					snippetBox,
+				},
+			},
+			paragraph("2. Open the config and paste it inside the <b>config</b> table."),
+			paragraph("3. Connect again."),
+			infoText(
+				scope,
+				"To use Azul's defaults in this Place instead, add <b>sync = {}</b>. Discarding deletes your old filters for every Place, including ones you haven't moved yet."
+			),
+		},
+		Buttons = {
+			{
+				Text = "Discard for Every Place",
+				Activated = function()
+					self.closeFilterMigration()
+					callbacks.onDiscard()
+				end,
+			},
+			{ Text = "Open Config", Activated = callbacks.onOpenConfig },
+		},
+	}
+
+	self.closeFilterMigration = function()
+		self.closeFilterMigration = nil
+		closeWindow()
+		fusion.doCleanup(scope)
+	end
 end
 
 function UI:SetSettingsScope(scope)
@@ -627,7 +664,6 @@ function UI:UpdateConfig()
 	self.syncReminders:set(Config.SYNC_REMINDERS)
 	self.streamSoloOutput:set(Config.STREAM_SOLO_OUTPUT)
 	self.settingsScopeValue:set(if self.settingsScope == Enums.scope.GLOBAL then "Global" else "Project")
-	self.listTypeValue:set(if Config.LIST_TYPE == Enums.listType.WHITELIST then "Whitelist" else "Blacklist")
 
 	local wsUrlInput = peek(self.wsUrlRef)
 	if wsUrlInput then wsUrlInput.Text = Config.WS_URL end
@@ -643,15 +679,6 @@ function UI:UpdateConfig()
 	self.maxHandshakes:set(Config.MAX_HANDSHAKES)
 	self.maxReconnections:set(toReconnectionSlider(Config.MAX_RECONNECTIONS))
 	self.reconnectionInterval:set(Config.RECONNECTION_INTERVAL)
-
-	local serviceListInput = peek(self.serviceListRef)
-	if serviceListInput then serviceListInput.Text = table.concat(Config.SERVICE_LIST, ", ") end
-
-	local excludedParentsInput = peek(self.excludedParentsRef)
-	if excludedParentsInput then excludedParentsInput.Text = table.concat(Config.EXCLUDED_PARENTS, ", ") end
-
-	local ignoredClassesInput = peek(self.ignoredClassesRef)
-	if ignoredClassesInput then ignoredClassesInput.Text = table.concat(Config.IGNORED_CLASSES, ", ") end
 end
 
 return UI

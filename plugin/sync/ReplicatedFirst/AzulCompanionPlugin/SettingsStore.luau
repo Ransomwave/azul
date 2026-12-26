@@ -32,6 +32,8 @@ export type SettingsStore = {
 	saveSelectedScope: (self: SettingsStore) -> (),
 	loadSelectedScope: (self: SettingsStore) -> (),
 	saveSettings: (self: SettingsStore) -> (),
+	getStoredValue: (self: SettingsStore, key: string) -> any,
+	removeStoredValues: (self: SettingsStore, keys: { string }) -> (),
 	loadSettings: (self: SettingsStore) -> (),
 	getScope: (self: SettingsStore) -> string,
 	setScope: (self: SettingsStore, newScope: string) -> (),
@@ -107,9 +109,9 @@ function SettingsStore:saveSettings()
 	if type(allSettings) ~= "table" then allSettings = {} end
 
 	local scopeKey = self:getScopeKey(self.scope)
-	local scopedCopy = {}
+	local scopedSettings = if type(allSettings[scopeKey]) == "table" then allSettings[scopeKey] else {}
 	for key, value in pairs(self.config) do
-		scopedCopy[key] = value
+		scopedSettings[key] = value
 	end
 
 	-- Always persist debug/silent at the global level.
@@ -121,7 +123,7 @@ function SettingsStore:saveSettings()
 	globalScoped.SYNC_REMINDERS = self.config.SYNC_REMINDERS
 	allSettings[self.scopeEnum.GLOBAL] = globalScoped
 
-	allSettings[scopeKey] = scopedCopy
+	allSettings[scopeKey] = scopedSettings
 	self.storedSettings = allSettings
 	self.plugin:SetSetting(self.settingsKey, allSettings)
 end
@@ -161,6 +163,29 @@ function SettingsStore:loadSettings()
 	if globalScoped.SILENT_MODE ~= nil then self.config.SILENT_MODE = globalScoped.SILENT_MODE end
 	if globalScoped.AUTO_OPEN_MODAL ~= nil then self.config.AUTO_OPEN_MODAL = globalScoped.AUTO_OPEN_MODAL end
 	if globalScoped.SYNC_REMINDERS ~= nil then self.config.SYNC_REMINDERS = globalScoped.SYNC_REMINDERS end
+end
+
+--- Returns a stored value for the current scope, falling back to the global one. Also works for keys missing from `config`.
+function SettingsStore:getStoredValue(key: string): any
+	for _, scopeKey in { self:getScopeKey(self.scope), self.scopeEnum.GLOBAL } do
+		local scoped = self.storedSettings[scopeKey]
+		if type(scoped) == "table" and scoped[key] ~= nil then return scoped[key] end
+	end
+	return nil
+end
+
+--- Removes stored values from every scope
+function SettingsStore:removeStoredValues(keys: { string })
+	local allSettings = self.plugin:GetSetting(self.settingsKey)
+	if type(allSettings) ~= "table" then return end
+
+	for _, scoped in allSettings do
+		for _, key in keys do
+			scoped[key] = nil
+		end
+	end
+	self.storedSettings = allSettings
+	self.plugin:SetSetting(self.settingsKey, allSettings)
 end
 
 function SettingsStore:getScope(): string return self.scope end
