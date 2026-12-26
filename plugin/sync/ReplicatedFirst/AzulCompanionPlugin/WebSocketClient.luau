@@ -37,7 +37,8 @@ function WebSocketClient.normalizeUrl(url: string): string return if url:find(":
 
 --- Replaces the port of a URL, or adds it if there's none.
 function WebSocketClient.withPort(url: string, port: number): string
-	local scheme, host, path = WebSocketClient.normalizeUrl(url):match("^(.-://)([^/]*)(.*)$")
+	local scheme = url:match("^%a+://") or ""
+	local host, path = url:sub(#scheme + 1):match("^([^/]*)(.*)$")
 	return `{scheme}{(host :: string):gsub(":%d+$", "")}:{port}{path}`
 end
 

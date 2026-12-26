@@ -18,6 +18,13 @@ type SettingsStoreOptions = {
 	defaultScope: string?,
 }
 
+--- The address a user picked for one Place
+export type PlaceAddress = {
+	address: string,
+	--- Whether it's used even if the place config sets a port
+	overridesPlaceConfig: boolean,
+}
+
 export type SettingsStore = {
 	plugin: Plugin,
 	config: { [string]: any }, -- Reference to the live config table (Module) used by the plugin.
@@ -34,6 +41,7 @@ export type SettingsStore = {
 	saveSettings: (self: SettingsStore) -> (),
 	getStoredValue: (self: SettingsStore, key: string) -> any,
 	removeStoredValues: (self: SettingsStore, keys: { string }) -> (),
+	movePlaceUrls: (self: SettingsStore) -> (),
 	loadSettings: (self: SettingsStore) -> (),
 	getScope: (self: SettingsStore) -> string,
 	setScope: (self: SettingsStore, newScope: string) -> (),
@@ -42,12 +50,25 @@ export type SettingsStore = {
 	forgetPlace: (self: SettingsStore) -> (),
 	getDaemonUrl: (self: SettingsStore) -> string?,
 	setDaemonUrl: (self: SettingsStore, url: string) -> (),
+	getPlaceAddress: (self: SettingsStore) -> PlaceAddress?,
+	setPlaceAddress: (self: SettingsStore, placeAddress: PlaceAddress?) -> (),
 }
 
 -- Plugin setting holding `{ [placeId]: os.time() of the last successful sync }`
 local SYNCED_PLACES_KEY = "AZUL_SYNCED_PLACES"
 -- Plugin setting holding `{ [placeId]: URL of the Daemon it last connected to }`
 local DAEMON_URLS_KEY = "AZUL_DAEMON_URLS"
+-- Plugin setting holding `{ [placeId]: PlaceAddress }`
+local PLACE_ADDRESSES_KEY = "AZUL_PLACE_ADDRESSES"
+
+--- Settings that apply to every Place, whichever scope is selected
+local ALWAYS_GLOBAL_SETTINGS: { [string]: true } = {
+	WS_URL = true,
+	DEBUG_MODE = true,
+	SILENT_MODE = true,
+	AUTO_OPEN_MODAL = true,
+	SYNC_REMINDERS = true,
+}
 
 --[=[
 	Constructor for SettingsStore.
@@ -77,6 +98,7 @@ function SettingsStore.new(
 	self.storedSettings = {}
 
 	self:loadSelectedScope()
+	self:movePlaceUrls()
 	self:loadSettings()
 
 	return (self :: any) :: SettingsStore
@@ -113,22 +135,47 @@ function SettingsStore:saveSettings()
 	if type(allSettings) ~= "table" then allSettings = {} end
 
 	local scopeKey = self:getScopeKey(self.scope)
-	local scopedSettings = if type(allSettings[scopeKey]) == "table" then allSettings[scopeKey] else {}
-	for key, value in pairs(self.config) do
-		scopedSettings[key] = value
+	for key, value in self.config do
+		local targetKey = if ALWAYS_GLOBAL_SETTINGS[key] then self.scopeEnum.GLOBAL else scopeKey
+		if type(allSettings[targetKey]) ~= "table" then allSettings[targetKey] = {} end
+		allSettings[targetKey][key] = value
 	end
 
-	-- Always persist debug/silent at the global level.
-	local globalScoped = allSettings[self.scopeEnum.GLOBAL]
-	if type(globalScoped) ~= "table" then globalScoped = {} end
-	globalScoped.DEBUG_MODE = self.config.DEBUG_MODE
-	globalScoped.SILENT_MODE = self.config.SILENT_MODE
-	globalScoped.AUTO_OPEN_MODAL = self.config.AUTO_OPEN_MODAL
-	globalScoped.SYNC_REMINDERS = self.config.SYNC_REMINDERS
-	allSettings[self.scopeEnum.GLOBAL] = globalScoped
-
-	allSettings[scopeKey] = scopedSettings
 	self.storedSettings = allSettings
+	self.plugin:SetSetting(self.settingsKey, allSettings)
+end
+
+--- Moves WebSocket URLs that older versions saved per Place to `AZUL_PLACE_ADDRESSES`
+function SettingsStore:movePlaceUrls()
+	local allSettings = self.plugin:GetSetting(self.settingsKey)
+	if type(allSettings) ~= "table" then return end
+
+	local selectedScopes = self.plugin:GetSetting(self.settingsScopeKey)
+	if type(selectedScopes) ~= "table" then selectedScopes = {} end
+	local addresses = self.plugin:GetSetting(PLACE_ADDRESSES_KEY)
+	if type(addresses) ~= "table" then addresses = {} end
+
+	local globalScoped = allSettings[self.scopeEnum.GLOBAL]
+	local defaultUrl = if type(globalScoped) == "table" and globalScoped.WS_URL ~= nil
+		then globalScoped.WS_URL
+		else self.config.WS_URL
+
+	local hasPlaceUrls = false
+	for scopeKey, scoped in allSettings do
+		local placeId = string.match(scopeKey, "^project_(%d+)$")
+		if not placeId or type(scoped) ~= "table" or scoped.WS_URL == nil then continue end
+
+		-- A Place that went back to the global settings wasn't using its own URL
+		local wasUsed = selectedScopes[placeId] == self.scopeEnum.PROJECT
+		if wasUsed and scoped.WS_URL ~= defaultUrl and addresses[placeId] == nil then
+			addresses[placeId] = { address = scoped.WS_URL, overridesPlaceConfig = false }
+		end
+		scoped.WS_URL = nil
+		hasPlaceUrls = true
+	end
+	if not hasPlaceUrls then return end
+
+	self.plugin:SetSetting(PLACE_ADDRESSES_KEY, addresses)
 	self.plugin:SetSetting(self.settingsKey, allSettings)
 end
 
@@ -149,24 +196,17 @@ function SettingsStore:loadSettings()
 
 	self.storedSettings = allSettings
 
-	local scopeKey = self:getScopeKey(self.scope)
-	local scoped = allSettings[scopeKey]
+	local scoped = allSettings[self:getScopeKey(self.scope)]
 	local globalScoped = allSettings[self.scopeEnum.GLOBAL]
 
 	if type(scoped) ~= "table" then scoped = {} end
 	if type(globalScoped) ~= "table" then globalScoped = {} end
 
-	for key, _ in pairs(self.config) do
-		local value = scoped[key]
-		if value == nil and scopeKey ~= self.scopeEnum.GLOBAL then value = globalScoped[key] end
+	for key in self.config do
+		local value = if ALWAYS_GLOBAL_SETTINGS[key] then nil else scoped[key]
+		if value == nil then value = globalScoped[key] end
 		if value ~= nil then self.config[key] = value end
 	end
-
-	-- DEBUG_MODE, SILENT_MODE, AUTO_OPEN_MODAL and SYNC_REMINDERS always come from global.
-	if globalScoped.DEBUG_MODE ~= nil then self.config.DEBUG_MODE = globalScoped.DEBUG_MODE end
-	if globalScoped.SILENT_MODE ~= nil then self.config.SILENT_MODE = globalScoped.SILENT_MODE end
-	if globalScoped.AUTO_OPEN_MODAL ~= nil then self.config.AUTO_OPEN_MODAL = globalScoped.AUTO_OPEN_MODAL end
-	if globalScoped.SYNC_REMINDERS ~= nil then self.config.SYNC_REMINDERS = globalScoped.SYNC_REMINDERS end
 end
 
 --- Returns a stored value for the current scope, falling back to the global one. Also works for keys missing from `config`.
@@ -239,6 +279,19 @@ function SettingsStore:setDaemonUrl(url: string)
 	if type(urls) ~= "table" then urls = {} end
 	urls[tostring(game.PlaceId)] = url
 	self.plugin:SetSetting(DAEMON_URLS_KEY, urls)
+end
+
+--- Returns the address the user picked for this Place, or nil if they use the default one.
+function SettingsStore:getPlaceAddress(): PlaceAddress?
+	local addresses = self.plugin:GetSetting(PLACE_ADDRESSES_KEY)
+	return if type(addresses) == "table" then addresses[tostring(game.PlaceId)] else nil
+end
+
+function SettingsStore:setPlaceAddress(placeAddress: PlaceAddress?)
+	local addresses = self.plugin:GetSetting(PLACE_ADDRESSES_KEY)
+	if type(addresses) ~= "table" then addresses = {} end
+	addresses[tostring(game.PlaceId)] = placeAddress
+	self.plugin:SetSetting(PLACE_ADDRESSES_KEY, addresses)
 end
 
 --- Removes this Place from the synced places, so it no longer gets sync reminders.

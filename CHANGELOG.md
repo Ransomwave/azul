@@ -13,7 +13,10 @@
 
 ### Plugin
 
-- New: The plugin connects to the `port` set in the place config, instead of the one in its WebSocket URL.
+- New: The plugin connects to the `port` set in the place config. To use another one, pick "Use My Own" above the Connect button and run Azul with the same `--port`.
+- Change: The Daemon's address moved above the Connect button and is saved per place. Your previous WebSocket URL stays the default for places without their own.
+- Change: Simplified the plugin window. "Open Place Config" is now below the Connect button, and the other settings moved to their own page behind the gear button.
+- Change: Rewrote the settings and notifications to be easier to understand (e.g. "Reload Sourcemap" is now "Resync Place").
 - Change: The place config is loaded before connecting, and always syncs, even if the sync rules leave out `ServerStorage`.
 - Change: Sync filters moved from the plugin settings to the place config (`ServerStorage.Azul.Config`), so everyone who syncs a place uses the same ones. If you customised yours, a window helps you move them the next time you connect.
   - Example: `sync = { services = { "Workspace", "Teams" }, excludedPaths = { "Workspace.Generated" }, excludedClasses = { "KeyframeSequence" } }`

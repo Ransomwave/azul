@@ -75,6 +75,6 @@ Roblox is very particular about how plugins are installed. "Getting" the plugin 
 
 ### Scripts not syncing
 
-- In the Plugin, scroll down and click on "Reload Sourcemap"
+- In the plugin, open the settings (gear button), expand "Advanced" and click "Resync Place"
 - Try reconnecting both the plugin and the daemon
 - Check for any errors in the daemon console and plugin output window

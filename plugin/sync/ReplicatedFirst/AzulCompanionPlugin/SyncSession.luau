@@ -76,6 +76,9 @@ export type SyncSession = {
 	requestDisconnect: (self: SyncSession) -> (),
 	reloadSourcemap: (self: SyncSession) -> (),
 	onSettingsScopeChanged: (self: SyncSession, newScope: string) -> (),
+	refreshAddress: (self: SyncSession) -> (),
+	setAddress: (self: SyncSession, address: string) -> (),
+	setPlaceConfigOverridden: (self: SyncSession, isOverridden: boolean) -> (),
 	setUI: (self: SyncSession, ui: any) -> (),
 	debugPrint: (self: SyncSession, ...any) -> (),
 	infoPrint: (self: SyncSession, ...any) -> (),
@@ -379,12 +382,13 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	local function loadPlaceConfig(): boolean
 		local openConfigAction: NotificationAction = { Text = "Open Config", Activated = PlaceConfig.open }
 
+		PlaceConfig.updateTypes()
 		local placeConfig, loadError = PlaceConfig.load()
 		local syncRules, rulesError = PlaceConfig.parseSyncRules(if placeConfig then placeConfig.sync else nil)
 		if not placeConfig or not syncRules then
 			warn(`[Azul]: Can't connect, the place config has an error: {loadError or rulesError}`)
 			self:notify(
-				"Can't connect: the place config has an error. Check the Output for details.",
+				"To connect, fix the error in the place config. Check the Output for details.",
 				15,
 				{ openConfigAction }
 			)
@@ -713,7 +717,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		setOutboundSuppressed(false)
 		if not ok then
 			warn(`[Azul]: Error applying {kind} snapshot:`, err)
-			self:notify(`Failed to apply {kind} snapshot. Check the Output for details.`, 10)
+			self:notify(`The {kind} didn't finish. Check the Output for details.`, 10)
 		end
 
 		local snapshotClient = self.wsClient
@@ -907,7 +911,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			implicitHandshake()
 			if self.disconnectRequested then
 				self:infoPrint("Packing place before disconnecting...")
-				self:notify("Packing place before disconnecting...")
+				self:notify("Packing your Place before disconnecting...")
 			else
 				self:infoPrint("Snapshot requested by daemon")
 			end
@@ -919,7 +923,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				local created, updated, appliedGuidMap = AzulService.applySnapshotInstances(message.data)
 				trackAppliedInstances(appliedGuidMap)
 				self:infoPrint(`Build snapshot applied ({created} created, {updated} updated)`)
-				self:notify(`Build applied ({created} created, {updated} updated)`)
+				self:notify(`Build finished ({created} created, {updated} updated)`)
 			end)
 		elseif message.type == "pushSnapshot" then
 			applyDaemonSnapshot("push", "Pushing...", function()
@@ -964,9 +968,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 					self:infoPrint(
 						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
 					)
-					self:notify(
-						`Push applied to {table.concat(destination, ".")} ({created} created, {updated} updated)`
-					)
+					self:notify(`Pushed to {table.concat(destination, ".")} ({created} created, {updated} updated)`)
 				end
 			end)
 		elseif message.type == "requestPushConfig" then
@@ -982,7 +984,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				warn(`[Azul]: Make sure both are updated and using matching versions!`)
 				warn(`---------------------`)
 				self:notify(
-					`Version mismatch: Daemon v{daemonVersion or "unknown"}, Plugin v{AzulService.VERSION}. Update both to the same version!`,
+					`To connect, update Azul and this plugin to the same version. You have Azul v{daemonVersion or "unknown"} and plugin v{AzulService.VERSION}.`,
 					15
 				)
 				self:stopSync()
@@ -991,8 +993,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 			if not self.handshakeComplete then
 				self:debugPrint("Handshake acknowledged by daemon")
-				self:infoPrint("Handshake with Daemon successful")
-				self:notify(`Connected to Daemon at {self.wsUrl}`)
+				self:infoPrint(`Connected to Azul at {self.wsUrl}`)
+				self:notify(`Connected to Azul at {self.wsUrl}`)
 				sendDaemonConfig()
 				completeHandshake()
 			end
@@ -1001,7 +1003,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:stopSync(true)
 		elseif message.type == "daemonBusy" or message.type == "connectionRejected" then
 			local text = message.message
-				or `The Daemon at {self.wsUrl} is already syncing another Studio session. Disconnect it first or use a different port.`
+				or `Another Studio window is connected to {self.wsUrl}. Disconnect it first, or use a different port.`
 			warn("[Azul]:", text)
 			self:notify(text, 15)
 			-- Retrying would just be rejected again
@@ -1009,7 +1011,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self:stopSync(true)
 		elseif message.type == "error" then
 			warn("[Azul]: Daemon error:\n", message.message)
-			self:notify(`Daemon error: {message.message}`, 10)
+			self:notify(`Azul had an error: {message.message}`, 10)
 		elseif message.type == "pong" then
 			self:debugPrint("Received pong")
 		else
@@ -1057,6 +1059,56 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	function self:reloadSourcemap() sendFullSnapshot() end
 
+	--- Port set by the place config when it was last read
+	local placePort: number? = nil
+
+	--- Returns the address to connect to, and whether it's the user's own instead of the one from the place config
+	local function resolveAddress(): (string, boolean)
+		local placeAddress = self.settingsStore:getPlaceAddress()
+		local address = if placeAddress then placeAddress.address else self.config.WS_URL
+		if not placePort then return address, false end
+		if placeAddress and placeAddress.overridesPlaceConfig then return address, true end
+		return WebSocketClient.withPort(address, placePort), false
+	end
+
+	local function showAddress()
+		local address, isOverridden = resolveAddress()
+		if self.ui then self.ui:UpdateAddress(address, placePort, isOverridden) end
+	end
+
+	--- Shows the address the next connection will use, after reading the place config again
+	function self:refreshAddress()
+		local placeConfig = PlaceConfig.load()
+		if placeConfig then placePort = placeConfig.port end
+		showAddress()
+	end
+
+	--- Saves the user's own address for this Place. An empty one goes back to the default, and a lone port keeps the host.
+	function self:setAddress(address: string)
+		address = address:match("^%s*(.-)%s*$") :: string
+		if address:match("^%d+$") then
+			address = WebSocketClient.withPort(resolveAddress(), tonumber(address) :: number)
+		end
+
+		self.settingsStore:setPlaceAddress(if address == ""
+			then nil
+			else {
+				address = address,
+				overridesPlaceConfig = placePort ~= nil,
+			})
+		showAddress()
+	end
+
+	--- Chooses between the user's own address and the one from the place config
+	function self:setPlaceConfigOverridden(isOverridden: boolean)
+		local placeAddress = self.settingsStore:getPlaceAddress()
+		self.settingsStore:setPlaceAddress({
+			address = if placeAddress then placeAddress.address else (resolveAddress()),
+			overridesPlaceConfig = isOverridden,
+		})
+		showAddress()
+	end
+
 	--- Returns false if an error in the place config blocks connecting, which retrying doesn't fix
 	function self:startSync(suppressInfo: boolean?): boolean
 		if self.syncEnabled then
@@ -1068,9 +1120,8 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if not suppress then self:infoPrint("Starting sync...") end
 
 		if not loadPlaceConfig() then return false end
-		self.wsUrl = if self.placeConfig.port
-			then WebSocketClient.withPort(self.config.WS_URL, self.placeConfig.port)
-			else self.config.WS_URL
+		self:refreshAddress()
+		self.wsUrl = resolveAddress()
 
 		self.syncEnabled = true
 		self.batchingEnabled = false
@@ -1091,7 +1142,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		end
 
 		self.wsClient:on("connect", function()
-			if not self._suppressAutoConnectLogs then self:infoPrint(`Connected to WebSocket at: {self.wsUrl}`) end
+			self:debugPrint(`Connected to WebSocket at: {self.wsUrl}`)
 
 			if not checkLegacyFilters() then
 				self:stopAutoConnect()
@@ -1105,7 +1156,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 				-- warn("[Azul]: Failed to connect to the Daemon after multiple attempts, disconnecting...")
 				-- A session that already stopped (e.g. daemonBusy) reported its own reason
 				if self.syncEnabled and not self._suppressAutoConnectLogs then
-					self:notify("The Daemon didn't respond to the handshake.", 10)
+					self:notify(
+						`Azul didn't respond at {self.wsUrl}. Restart it in your terminal, then connect again.`,
+						10
+					)
 				end
 				self:stopSync()
 				return
@@ -1161,7 +1215,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 		if not connected then
 			if not self._suppressAutoConnectLogs then
 				warn("[Azul]: Failed to connect to daemon")
-				self:notify(`Couldn't connect to Daemon at {self.wsUrl}. Is it running?`, 10)
+				self:notify(
+					`Couldn't find Azul at {self.wsUrl}. Run azul in your project's folder, then connect again.`,
+					10
+				)
 			end
 			self:stopSync()
 			return true
@@ -1217,7 +1274,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 		local suppress = self._suppressAutoConnectLogs == true
 		if not suppress then self:infoPrint("Stopping sync...") end
-		if self.handshakeComplete then self:notify("Disconnected from Daemon") end
+		if self.handshakeComplete then self:notify("Disconnected from Azul") end
 		self.syncEnabled = false
 		self.handshakeComplete = false
 
@@ -1257,9 +1314,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			self.ui:SetSettingsScope(self.settingsStore:getScope())
 			self.ui:UpdateConfig()
 		end
+		showAddress()
 
-		local scopeLabel = if self.settingsStore:getScope() == Enums.scope.GLOBAL then "Global" else "Project"
-		self:infoPrint(`Settings scope set to {scopeLabel}`)
+		local scopeLabel = if self.settingsStore:getScope() == Enums.scope.GLOBAL then "every Place" else "this Place"
+		self:infoPrint(`Settings are now saved for {scopeLabel}`)
 	end
 
 	-- Auto-connect control: run a background task to attempt connects and honor config
@@ -1312,7 +1370,10 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 						self:infoPrint(
 							`Auto-connect: Reached max attempts ({self.config.MAX_RECONNECTIONS}). Stopping.`
 						)
-						self:notify(`Auto-connect gave up after {self.config.MAX_RECONNECTIONS} attempts.`, 10)
+						self:notify(
+							"Auto Connect stopped because it couldn't find Azul. Click Connect to try again.",
+							10
+						)
 						break
 					end
 					-- Wait before next attempt
