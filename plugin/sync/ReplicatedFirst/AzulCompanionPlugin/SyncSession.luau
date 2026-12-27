@@ -1078,6 +1078,9 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	--- Shows the address the next connection will use, after reading the place config again
 	function self:refreshAddress()
+		-- Loading adds a copy of the config to the Place, which live sync would send to the Daemon
+		if self.handshakeComplete then return end
+
 		local placeConfig = PlaceConfig.load()
 		if placeConfig then placePort = placeConfig.port end
 		showAddress()
