@@ -122,7 +122,7 @@ test("a saved port 8080 moves to the new default once", () => {
   const runConfig = (...args: string[]) =>
     execFileSync(
       process.execPath,
-      [path.resolve("dist", "cli.js"), "config", ...args],
+      [path.resolve("dist", "cli.js"), "config", "--debug", ...args],
       { cwd: projectDir, env, encoding: "utf8", stdio: "pipe" },
     ).trim();
   const readPort = () => JSON.parse(runConfig("--json")).port;
