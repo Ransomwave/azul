@@ -25,7 +25,7 @@ local settingsStore = SettingsStore.new(plugin, Config, Enums.scope, {
 -- Playtest DataModels only relay output; syncing stays in the edit DataModel
 if RunService:IsRunning() then
 	const OutputRelay = require("@self/OutputRelay")
-	if Config.STREAM_SOLO_OUTPUT then OutputRelay.start(settingsStore:getDaemonUrl() or Config.WS_URL) end
+	if Config.STREAM_SOLO_OUTPUT then OutputRelay.start(settingsStore:getDaemonUrl() or Config.DEFAULT_ADDRESS) end
 	return
 end
 

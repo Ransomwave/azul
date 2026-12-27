@@ -1,5 +1,5 @@
 configTable = {
-	WS_URL = "localhost:8080",
+	DEFAULT_ADDRESS = "localhost:29850", -- Used by Places without their own address
 
 	-- Auto-Reconnect Settings
 	MAX_HANDSHAKES = 5, -- Maximum handshake attempts per connection

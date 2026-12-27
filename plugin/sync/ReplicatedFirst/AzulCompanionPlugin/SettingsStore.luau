@@ -63,7 +63,7 @@ local PLACE_ADDRESSES_KEY = "AZUL_PLACE_ADDRESSES"
 
 --- Settings that apply to every Place, whichever scope is selected
 local ALWAYS_GLOBAL_SETTINGS: { [string]: true } = {
-	WS_URL = true,
+	DEFAULT_ADDRESS = true,
 	DEBUG_MODE = true,
 	SILENT_MODE = true,
 	AUTO_OPEN_MODAL = true,
@@ -145,6 +145,18 @@ function SettingsStore:saveSettings()
 	self.plugin:SetSetting(self.settingsKey, allSettings)
 end
 
+--- Converts a WebSocket URL saved before 3.0 to an address, moving the old default port to the new one
+local function toAddress(webSocketUrl: string): string
+	local address = webSocketUrl:gsub("^ws://", ""):gsub("/$", ""):gsub(":8080$", ":29850")
+	return address
+end
+
+--- Returns the default address from the global settings, which only have a `WS_URL` if they were saved before 3.0
+local function getSavedDefaultAddress(globalScoped: { [string]: any }): string?
+	if globalScoped.DEFAULT_ADDRESS then return globalScoped.DEFAULT_ADDRESS end
+	return if globalScoped.WS_URL then toAddress(globalScoped.WS_URL) else nil
+end
+
 --- Moves WebSocket URLs that older versions saved per Place to `AZUL_PLACE_ADDRESSES`
 function SettingsStore:movePlaceUrls()
 	local allSettings = self.plugin:GetSetting(self.settingsKey)
@@ -156,9 +168,8 @@ function SettingsStore:movePlaceUrls()
 	if type(addresses) ~= "table" then addresses = {} end
 
 	local globalScoped = allSettings[self.scopeEnum.GLOBAL]
-	local defaultUrl = if type(globalScoped) == "table" and globalScoped.WS_URL ~= nil
-		then globalScoped.WS_URL
-		else self.config.WS_URL
+	local savedDefault = if type(globalScoped) == "table" then getSavedDefaultAddress(globalScoped) else nil
+	local defaultAddress = savedDefault or self.config.DEFAULT_ADDRESS
 
 	local hasPlaceUrls = false
 	for scopeKey, scoped in allSettings do
@@ -167,8 +178,9 @@ function SettingsStore:movePlaceUrls()
 
 		-- A Place that went back to the global settings wasn't using its own URL
 		local wasUsed = selectedScopes[placeId] == self.scopeEnum.PROJECT
-		if wasUsed and scoped.WS_URL ~= defaultUrl and addresses[placeId] == nil then
-			addresses[placeId] = { address = scoped.WS_URL, overridesPlaceConfig = false }
+		local address = toAddress(scoped.WS_URL)
+		if wasUsed and address ~= defaultAddress and addresses[placeId] == nil then
+			addresses[placeId] = { address = address, overridesPlaceConfig = false }
 		end
 		scoped.WS_URL = nil
 		hasPlaceUrls = true
@@ -189,6 +201,8 @@ function SettingsStore:loadSettings()
 			local legacyValue = self.plugin:GetSetting(key)
 			if legacyValue ~= nil then self.config[key] = legacyValue end
 		end
+		local legacyUrl = self.plugin:GetSetting("WS_URL")
+		if legacyUrl then self.config.DEFAULT_ADDRESS = toAddress(legacyUrl) end
 
 		self.storedSettings = allSettings
 		return
@@ -207,6 +221,9 @@ function SettingsStore:loadSettings()
 		if value == nil then value = globalScoped[key] end
 		if value ~= nil then self.config[key] = value end
 	end
+
+	-- `WS_URL` stays stored, since older plugins in other Studio windows still save it
+	self.config.DEFAULT_ADDRESS = getSavedDefaultAddress(globalScoped) or self.config.DEFAULT_ADDRESS
 end
 
 --- Returns a stored value for the current scope, falling back to the global one. Also works for keys missing from `config`.
