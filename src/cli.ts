@@ -79,14 +79,15 @@ const MAX_PORT = 65535;
 
 const versionCurrent = getCurrentVersion();
 
-// Tooling reads the JSON of `azul config --json` from stdout, so logs go to stderr
-const printsJson = process.argv.includes("--json");
-if (printsJson) console.log = console.error;
+// Tooling reads the output of `azul config --json` and `--path` from stdout, so logs go to stderr
+const isReadByTooling =
+  process.argv.includes("--json") || process.argv.includes("--path");
+if (isReadByTooling) console.log = console.error;
 
 initializeConfig();
 log.debug(`Loaded user config from: ${getUserConfigPath()}`);
 
-if (config.checkForUpdates && !printsJson) {
+if (config.checkForUpdates && !isReadByTooling) {
   await checkForUpdates(versionCurrent);
 }
 
@@ -238,8 +239,8 @@ async function runConfig(options: ConfigOptions): Promise<void> {
   }
 
   if (options.path) {
-    console.log(configPath);
-    process.exit(0);
+    process.stdout.write(`${configPath}\n`);
+    return;
   }
 
   try {

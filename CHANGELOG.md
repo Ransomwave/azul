@@ -10,6 +10,7 @@
   - Azul reads them from the synced file before Studio connects, so they have to be plain values (e.g. `port = 8888`).
 - New: Added `azul config --place`, which opens the place config, and `azul config --json`, which prints the port and paths in effect so other tools can use them.
 - New: Live sync refuses a place other than the one the project was last synced with (e.g. two projects on the same port), instead of replacing every synced file with that place's scripts. Pass `--allow-place-change` if it's intended.
+- Fix: `azul config --path` prints only the path, without update notices or warnings.
 - Fix: Packing no longer writes plugin scripts (`.plugin.luau`) as a second `.server.luau` file.
 - Fix: Same-named plugin scripts in the same folder are no longer read back as ModuleScripts.
 
