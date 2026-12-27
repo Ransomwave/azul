@@ -34,8 +34,8 @@ end
 
 local MAX_PORT = 65535
 
---- The config that `load` last returned and the source it came from
-local loadedSource: string? = nil
+--- The config that `load` last returned and the sources it came from
+local loadedSources: string? = nil
 local loadedConfig: { [string]: any }? = nil
 
 export type SyncRules = {
@@ -131,6 +131,15 @@ local function isPort(value: any): boolean
 	return type(value) == "number" and value % 1 == 0 and value >= 1 and value <= MAX_PORT
 end
 
+--- Joins the config's source with those of the modules inside it, which it can require
+local function joinSources(configModule: ModuleScript, configSource: string): string
+	local sources = { configSource }
+	for _, descendant in configModule:GetDescendants() do
+		if descendant:IsA("ModuleScript") then table.insert(sources, descendant.Source) end
+	end
+	return table.concat(sources, "\0")
+end
+
 --[=[
 	Reads the current contents of the place config.
 	Returns an empty table if the place has no config, or nil and the reason if the config is broken.
@@ -143,7 +152,8 @@ function PlaceConfig.load(): ({ [string]: any }?, string?)
 
 	-- Auto-connect loads the config on every attempt
 	local source = ScriptEditorService:GetEditorSource(configModule) -- Includes edits that Studio hasn't applied to `Source` yet
-	if loadedConfig and source == loadedSource then return loadedConfig, nil end
+	local sources = joinSources(configModule, source)
+	if loadedConfig and sources == loadedSources then return loadedConfig, nil end
 
 	-- `require` caches its result per module, so a copy is required to get the latest changes
 	local copy = configModule:Clone()
@@ -164,7 +174,7 @@ function PlaceConfig.load(): ({ [string]: any }?, string?)
 		end
 	end
 
-	loadedSource = source
+	loadedSources = sources
 	loadedConfig = data
 	return data, nil
 end
