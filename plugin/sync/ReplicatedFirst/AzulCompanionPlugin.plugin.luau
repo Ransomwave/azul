@@ -78,10 +78,16 @@ const uiCallbacks: azulApp.CallbackFunctions = {
 		end
 	end,
 
+	onAddressChanged = function(address) session:setAddress(address) end,
+
+	onPlaceConfigOverridden = function(isOverridden) session:setPlaceConfigOverridden(isOverridden) end,
+
+	onAddressRefresh = function() session:refreshAddress() end,
+
 	onSettingsScopeChanged = function(newScope) session:onSettingsScopeChanged(newScope) end,
 
 	onSourcemapReload = function()
-		session:infoPrint("Reloading sourcemap...")
+		session:infoPrint("Resyncing the Place...")
 		session:reloadSourcemap()
 	end,
 }
@@ -95,6 +101,7 @@ local uiHelpers: azulApp.HelperFunctions = {
 ]=]
 const newAzulUI = azulApp.new(plugin, uiCallbacks, settingsStore:getScope(), uiHelpers)
 session:setUI(newAzulUI)
+session:refreshAddress()
 
 -- Plugin Lifecycle
 plugin.Unloading:Connect(function()
@@ -121,13 +128,13 @@ end
 if Config.AUTO_CONNECT then
 	session:startAutoConnect()
 else
-	session:infoPrint("Plugin loaded. Click on the 'Azul' button to connect.")
+	session:infoPrint("Plugin loaded. To connect, click the Azul button in the toolbar.")
 
 	-- Remind to sync Places that were synced before
 	local lastSynced = settingsStore:getLastSynced()
 	if lastSynced and Config.SYNC_REMINDERS then
 		newAzulUI:Notify(
-			`You synced this Place with Azul {formatDuration(os.time() - lastSynced)} ago. Connect again?`,
+			`You last synced this Place {formatDuration(os.time() - lastSynced)} ago. Connect again?`,
 			15,
 			{
 				{ Text = "Connect", Activated = uiCallbacks.onStartSync },

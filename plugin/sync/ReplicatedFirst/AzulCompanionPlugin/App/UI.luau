@@ -10,6 +10,7 @@ local Config = require("../Config")
 local Enums = require("../Enums")
 
 local fusion = require("../Packages/fusion")
+local Assets = require("./Assets")
 local Theme = require("./Theme")
 local Notifications = require("./Components/Notifications")
 
@@ -17,7 +18,10 @@ local Notifications = require("./Components/Notifications")
 local Components = {
 	Box = require("./Components/Box"),
 	Checkbox = require("./Components/Checkbox"),
+	Collapsible = require("./Components/Collapsible"),
 	Container = require("./Components/Container"),
+	Corner = require("./Components/Corner"),
+	IconButton = require("./Components/IconButton"),
 	Image = require("./Components/Image"),
 	Input = require("./Components/Input"),
 	List = require("./Components/List"),
@@ -53,6 +57,9 @@ export type CallbackFunctions = {
 	onDebugModeChanged: (boolean) -> ()?,
 	onSilentModeChanged: (boolean) -> ()?,
 	onConfigChanged: (string, any) -> (),
+	onAddressChanged: (string) -> (),
+	onPlaceConfigOverridden: (boolean) -> (),
+	onAddressRefresh: () -> (),
 	onSettingsScopeChanged: (string) -> (),
 	onSourcemapReload: () -> (),
 }
@@ -81,6 +88,7 @@ type AzulUI = {
 
 	icon: fusion.Value<string>,
 	isOpen: fusion.Value<boolean>,
+	isSettingsOpen: fusion.Value<boolean>,
 	syncEnabled: fusion.Value<boolean>,
 	handshakeComplete: fusion.Value<boolean>,
 	autoConnect: fusion.Value<boolean>,
@@ -93,7 +101,13 @@ type AzulUI = {
 	streamSoloOutput: fusion.Value<boolean>,
 	settingsScopeValue: fusion.Value<string>,
 
-	wsUrlRef: fusion.Value<TextBox?>,
+	address: fusion.Value<string>,
+	addressRef: fusion.Value<TextBox?>,
+	-- Port set by the place config, if any
+	placePort: fusion.Value<number?>,
+	isPlaceConfigOverridden: fusion.Value<boolean>,
+
+	defaultAddressRef: fusion.Value<TextBox?>,
 	heartbeat: fusion.Value<number>,
 	batchIdleRef: fusion.Value<TextBox?>,
 	scriptDebounceRef: fusion.Value<TextBox?>,
@@ -106,9 +120,19 @@ type AzulUI = {
 	UpdateSyncState: (AzulUI, boolean) -> (),
 	UpdateHandshakeState: (AzulUI, boolean) -> (),
 	UpdateConfig: (AzulUI) -> (),
+	UpdateAddress: (AzulUI, string, number?, boolean) -> (),
 	SetSettingsScope: (AzulUI, any) -> (),
 	Notify: (AzulUI, string, number?, { Notifications.Action }?) -> (),
 	OpenFilterMigration: (AzulUI, string, FilterMigrationCallbacks) -> (),
+}
+
+--- Width of the link that chooses between the user's own address and the one from the place config
+local ADDRESS_LINK_WIDTH = 110
+
+--- Options of the settings scope selector
+local SCOPE_LABELS = {
+	[Enums.scope.GLOBAL] = "Every Place",
+	[Enums.scope.PROJECT] = "This Place",
 }
 
 UI.logo = "rbxassetid://134336592598474"
@@ -124,68 +148,76 @@ local function validateNumberInput(newValue: string, callback: (number) -> ())
 	local numberValue = tonumber(newValue)
 
 	if not numberValue then
-		warn(`[Azul::{script}]: Invalid number input: {newValue}`)
+		warn(`[Azul]: "{newValue}" isn't a number, so the setting didn't change`)
 		return
 	end
 
 	if numberValue <= 0 then
-		warn(`[Azul::{script}]: Number input must be greater than 0: {newValue}`)
+		warn(`[Azul]: Enter a number above 0 instead of {newValue}`)
 		return
 	end
 
 	callback(numberValue)
 end
 
-local function section(scope: Scope, title: string, children: { Instance })
-	return scope:Container {
-		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		[Children] = {
-			scope:List {
-				Spacing = 6,
-			},
-			scope:Text {
-				Text = title,
-				FontFace = Theme.Fonts.Bold,
-				TextSize = Theme.TextSize.Medium,
+--- A titled group of settings, collapsed until it's clicked
+local function settingsGroup(scope: Scope, title: string, children: { any })
+	return scope:Collapsible {
+		Title = title,
+		Elements = {
+			scope:Container {
 				Size = UDim2.fromScale(1, 0),
-				AutomaticSize = Enum.AutomaticSize.Y,
+				[Children] = {
+					scope:Padding { Padding = Theme.Padding },
+					scope:List { Spacing = 8 },
+					children,
+				},
 			},
-			children,
 		},
 	}
 end
 
-local function infoText(scope: Scope, text: string)
+local function infoText(scope: Scope, text: fusion.UsedAs<string>, size: UDim2?)
 	return scope:Text {
 		Text = text,
 		TextSize = Theme.TextSize.Small,
 		Color = Theme.Colors.TextDimmed,
 		RichText = true,
 		TextWrapped = true,
-		Size = UDim2.fromScale(1, 0),
+		Size = size or UDim2.fromScale(1, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 	}
 end
 
-local function labeledToggle(scope: Scope, label: string, value: fusion.Value<boolean>, changed: (boolean) -> ())
+local function labeledToggle(
+	scope: Scope,
+	label: string,
+	description: string,
+	value: fusion.Value<boolean>,
+	changed: (boolean) -> ()
+)
 	return scope:Container {
 		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
 		[Children] = {
 			scope:List {
 				FillDirection = Enum.FillDirection.Horizontal,
 				VerticalAlignment = Enum.VerticalAlignment.Center,
-				Spacing = 8,
+				Spacing = 10,
 			},
 			scope:Checkbox {
 				Value = value,
 				Changed = changed,
 			},
-			scope:Text {
-				Text = label,
-				TextSize = Theme.TextSize.Medium,
-				AutomaticSize = Enum.AutomaticSize.XY,
+			scope:Container {
+				Size = UDim2.new(1, -Theme.CompSizeY.Medium - 10, 0, 0),
+				[Children] = {
+					scope:List { Spacing = 0 },
+					scope:Text {
+						Text = label,
+						TextSize = Theme.TextSize.Medium,
+					},
+					infoText(scope, description),
+				},
 			},
 		},
 	}
@@ -228,6 +260,7 @@ local function labeledInput(scope: Scope, label: string, ref: fusion.Value<TextB
 					input,
 				},
 			},
+			if props.Description then infoText(scope, props.Description) else nil,
 		},
 	}
 end
@@ -247,6 +280,106 @@ local function labeledSlider(scope: Scope, label: string, props: { [string]: any
 				AutomaticSize = Enum.AutomaticSize.XY,
 			},
 			scope:Slider(props),
+		},
+	}
+end
+
+--- The Daemon's address above the Connect button, with an explanation if the place config sets it
+local function addressField(scope: Scope, ui: AzulUI)
+	local isEditable = scope:Computed(function(use)
+		local isSetByPlace = use(ui.placePort) ~= nil and not use(ui.isPlaceConfigOverridden)
+		return not isSetByPlace and not use(ui.handshakeComplete)
+	end)
+
+	local input = scope:Input {
+		Text = peek(ui.address),
+		PlaceholderText = "host:port",
+		Size = UDim2.fromScale(1, 1),
+		TextEditable = isEditable,
+		TextTransparency = scope:Computed(function(use) return if use(isEditable) then 0 else 0.4 end),
+		Finished = function(text)
+			-- Read-only text can still be focused, to select it
+			if peek(isEditable) and text ~= peek(ui.address) then ui.callbacks.onAddressChanged(text) end
+		end,
+	}
+	ui.addressRef:set(input)
+
+	local explanation = scope:Computed(function(use)
+		local placePort = use(ui.placePort)
+		if not use(ui.isPlaceConfigOverridden) then return "Set by the place config" end
+
+		local ownPort = use(ui.address):match(":(%d+)")
+		local text = `The place config uses port {placePort}`
+		return if ownPort and tonumber(ownPort) ~= placePort
+			then `{text}. To use yours, run <b>azul --port {ownPort}</b>.`
+			else text
+	end)
+
+	local isExplained = scope:Computed(function(use) return use(ui.placePort) ~= nil end)
+
+	return scope:Box {
+		Size = UDim2.fromScale(1, 0),
+		BorderColor = scope:Computed(
+			function(use)
+				return use(if use(ui.isPlaceConfigOverridden) then Theme.Colors.Brand else Theme.Colors.Border)
+			end
+		),
+		[Children] = {
+			scope:List { Spacing = 0 },
+			scope:Container {
+				Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Large),
+				AutomaticSize = Enum.AutomaticSize.None,
+				[Children] = {
+					scope:Padding { Vertical = false },
+					input,
+				},
+			},
+			scope:Container {
+				Size = UDim2.fromScale(1, 0),
+				BackgroundColor3 = Theme.Colors.ActiveBackground,
+				BackgroundTransparency = 0,
+				Visible = isExplained,
+				[Children] = {
+					scope:Corner {},
+					-- Squares off the top corners, where the message meets the input
+					scope:New "Frame" {
+						Size = UDim2.new(1, 0, 0, Theme.CornerRadius),
+						BackgroundColor3 = Theme.Colors.ActiveBackground,
+						BorderSizePixel = 0,
+					},
+					scope:Container {
+						Size = UDim2.fromScale(1, 0),
+						[Children] = {
+							scope:Padding { Left = Theme.Padding, Right = Theme.Padding, Top = 5, Bottom = 5 },
+							scope:List {
+								FillDirection = Enum.FillDirection.Horizontal,
+								VerticalAlignment = Enum.VerticalAlignment.Center,
+								Spacing = 0,
+							},
+							infoText(scope, explanation, UDim2.new(1, -ADDRESS_LINK_WIDTH, 0, 0)),
+							scope:New "TextButton" {
+								Text = scope:Computed(
+									function(use)
+										return if use(ui.isPlaceConfigOverridden)
+											then "Use Place Config"
+											else "Use My Own"
+									end
+								),
+								FontFace = Theme.Fonts.Bold,
+								TextSize = Theme.TextSize.Small,
+								TextColor3 = Theme.Colors.Brand,
+								TextXAlignment = Enum.TextXAlignment.Right,
+								BackgroundTransparency = 1,
+								Size = UDim2.fromOffset(ADDRESS_LINK_WIDTH, 20),
+								Visible = scope:Computed(function(use) return not use(ui.handshakeComplete) end),
+								[OnEvent "Activated"] = function()
+									ui.callbacks.onPlaceConfigOverridden(not peek(ui.isPlaceConfigOverridden))
+								end,
+							},
+						},
+					},
+				},
+			},
 		},
 	}
 end
@@ -277,6 +410,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 
 	self.icon = scope:Value(self.LOGO)
 	self.isOpen = scope:Value(Config.AUTO_OPEN_MODAL and true or false)
+	self.isSettingsOpen = scope:Value(false)
 	self.syncEnabled = scope:Value(false)
 	self.handshakeComplete = scope:Value(false)
 	self.autoConnect = scope:Value(Config.AUTO_CONNECT)
@@ -287,9 +421,13 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 	self.autoOpenModal = scope:Value(Config.AUTO_OPEN_MODAL)
 	self.syncReminders = scope:Value(Config.SYNC_REMINDERS)
 	self.streamSoloOutput = scope:Value(Config.STREAM_SOLO_OUTPUT)
-	self.settingsScopeValue = scope:Value(settingsScope == Enums.scope.GLOBAL and "Global" or "Project")
+	self.settingsScopeValue = scope:Value(SCOPE_LABELS[settingsScope])
 
-	self.wsUrlRef = scope:Value(nil)
+	self.address = scope:Value(Config.WS_URL)
+	self.addressRef = scope:Value(nil)
+	self.placePort = scope:Value(nil)
+	self.isPlaceConfigOverridden = scope:Value(false)
+	self.defaultAddressRef = scope:Value(nil)
 	self.heartbeat = scope:Value(Config.HEARTBEAT_INTERVAL)
 	self.batchIdleRef = scope:Value(nil)
 	self.scriptDebounceRef = scope:Value(nil)
@@ -312,7 +450,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 		Name = "Azul",
 		Id = "Azul",
 		MinimumSize = Vector2.new(300, 300),
-		FloatingSize = Vector2.new(345, 640),
+		FloatingSize = Vector2.new(345, 400),
 		InitialDockTo = Enum.InitialDockState.Float,
 		InitialEnabled = Config.AUTO_OPEN_MODAL and true or false,
 		Enabled = self.isOpen,
@@ -322,44 +460,54 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 				AutomaticSize = Enum.AutomaticSize.None,
 				BackgroundColor3 = Theme.Colors.Background,
 				BackgroundTransparency = 0,
+				[OnEvent "MouseEnter"] = function() self.callbacks.onAddressRefresh() end, -- The place config may have been edited
 				[Children] = {
 					scope:ScrollingContainer {
 						ScrollBar = true,
+						Visible = scope:Computed(function(use) return not use(self.isSettingsOpen) end),
 						[Children] = {
-							scope:Padding {
-								Padding = Theme.WidgetPadding,
-							},
-							scope:List {
-								Spacing = Theme.ListSpacing,
-							},
+							scope:Padding { Padding = Theme.WidgetPadding },
+							scope:List { Spacing = Theme.ListSpacing },
 							scope:Container {
-								Size = UDim2.fromScale(1, 0),
-								AutomaticSize = Enum.AutomaticSize.Y,
+								Size = UDim2.new(1, 0, 0, Theme.TextSize.Heading),
+								AutomaticSize = Enum.AutomaticSize.None,
 								[Children] = {
-									scope:List {
-										FillDirection = Enum.FillDirection.Horizontal,
-										HorizontalAlignment = Enum.HorizontalAlignment.Center,
-										VerticalAlignment = Enum.VerticalAlignment.Center,
-										Spacing = 10,
+									scope:Container {
+										Size = UDim2.fromScale(1, 1),
+										AutomaticSize = Enum.AutomaticSize.None,
+										[Children] = {
+											scope:List {
+												FillDirection = Enum.FillDirection.Horizontal,
+												HorizontalAlignment = Enum.HorizontalAlignment.Center,
+												VerticalAlignment = Enum.VerticalAlignment.Center,
+												Spacing = 10,
+											},
+											scope:Image {
+												Size = UDim2.fromOffset(36, 36),
+												Image = self.icon,
+											},
+											scope:Text {
+												Text = "Azul",
+												FontFace = Theme.Fonts.Mono,
+												TextSize = Theme.TextSize.Heading,
+											},
+										},
 									},
-									scope:Image {
-										Size = UDim2.fromOffset(36, 36),
-										Image = self.icon,
-									},
-									scope:Text {
-										Text = "Azul",
-										FontFace = Theme.Fonts.Mono,
-										TextSize = Theme.TextSize.Heading,
-
-										AutomaticSize = Enum.AutomaticSize.XY,
+									scope:IconButton {
+										AnchorPoint = Vector2.new(1, 0.5),
+										Position = UDim2.fromScale(1, 0.5),
+										Size = UDim2.fromOffset(Theme.CompSizeY.Medium, Theme.CompSizeY.Medium),
+										Icon = Assets.Icons.Settings,
+										Activated = function() self.isSettingsOpen:set(true) end,
 									},
 								},
 							},
+							addressField(scope, self),
 							scope:TextButton {
 								Text = scope:Computed(function(use)
 									if not use(self.syncEnabled) then return "Connect" end
 									if use(self.handshakeComplete) then return "Disconnect" end
-									return "Awaiting Daemon..."
+									return "Connecting..."
 								end),
 								Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Large),
 								Solid = true,
@@ -371,62 +519,199 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 									end
 								end,
 							},
-							section(scope, "Behavior", {
-								labeledToggle(scope, "Auto Connect", self.autoConnect, function(newValue)
+							scope:Container {
+								Size = UDim2.fromScale(1, 0),
+								[Children] = {
+									scope:List { Spacing = 6 },
+									scope:TextButton {
+										Text = "Open Place Config",
+										Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Large),
+										Activated = function() helpers.openPlaceConfig() end,
+									},
+									infoText(
+										scope,
+										"Choose the port, what to sync, and more for everyone who works on this Place"
+									),
+								},
+							},
+						},
+					},
+					scope:ScrollingContainer {
+						ScrollBar = true,
+						Visible = self.isSettingsOpen,
+						[Children] = {
+							scope:Padding { Padding = Theme.WidgetPadding },
+							scope:List { Spacing = Theme.ListSpacing },
+							scope:Container {
+								Size = UDim2.new(1, 0, 0, Theme.TextSize.Heading),
+								AutomaticSize = Enum.AutomaticSize.None,
+								[Children] = {
+									scope:List {
+										FillDirection = Enum.FillDirection.Horizontal,
+										VerticalAlignment = Enum.VerticalAlignment.Center,
+										Spacing = 10,
+									},
+									scope:TextButton {
+										Text = "←",
+										Size = UDim2.fromOffset(Theme.CompSizeY.Medium, Theme.CompSizeY.Medium),
+										Activated = function() self.isSettingsOpen:set(false) end,
+									},
+									scope:Text {
+										Text = "Settings",
+										FontFace = Theme.Fonts.Bold,
+									},
+								},
+							},
+							scope:Container {
+								Size = UDim2.fromScale(1, 0),
+								[Children] = {
+									scope:List { Spacing = 6 },
+									scope:Text {
+										Text = "Save these settings for",
+										TextSize = Theme.TextSize.Medium,
+									},
+									scope:OptionSelector {
+										Options = {
+											SCOPE_LABELS[Enums.scope.GLOBAL],
+											SCOPE_LABELS[Enums.scope.PROJECT],
+										},
+										Value = self.settingsScopeValue,
+										Selected = function(option)
+											self.callbacks.onSettingsScopeChanged(
+												if option == SCOPE_LABELS[Enums.scope.GLOBAL]
+													then Enums.scope.GLOBAL
+													else Enums.scope.PROJECT
+											)
+										end,
+									},
+									scope:Container {
+										Size = UDim2.fromScale(1, 0),
+										Visible = scope:Computed(
+											function(use)
+												return use(self.settingsScopeValue) == SCOPE_LABELS[Enums.scope.PROJECT]
+											end
+										),
+										[Children] = infoText(
+											scope,
+											"Open on Startup, Sync Reminders, Debug Mode, Silent Mode and Default Address still apply to every Place"
+										),
+									},
+								},
+							},
+							labeledToggle(
+								scope,
+								"Auto Connect",
+								"Connects as soon as Azul is running",
+								self.autoConnect,
+								function(newValue)
 									Config.AUTO_CONNECT = newValue
 									if self.callbacks.onAutoConnectChanged then
 										self.callbacks.onAutoConnectChanged(newValue)
 									end
-								end),
-								infoText(scope, "Automatically attempts to connect to Daemon."),
-								labeledToggle(scope, "Silent Mode", self.silentMode, function(newValue)
-									Config.SILENT_MODE = newValue
-									if self.callbacks.onSilentModeChanged then
-										self.callbacks.onSilentModeChanged(newValue)
-									end
-								end),
-								infoText(scope, "Suppresses all console output except errors."),
-								labeledToggle(scope, "Debug Mode", self.debugMode, function(newValue)
-									Config.DEBUG_MODE = newValue
-									if self.callbacks.onDebugModeChanged then
-										self.callbacks.onDebugModeChanged(newValue)
-									end
-								end),
-								infoText(scope, "Enables verbose logging in the output console."),
-								labeledToggle(scope, "Auto Open Modal", self.autoOpenModal, function(newValue)
-									Config.AUTO_OPEN_MODAL = newValue
-									self.callbacks.onConfigChanged("AUTO_OPEN_MODAL", newValue)
-								end),
-								infoText(scope, "Opens the plugin modal when Studio first launches."),
-								labeledToggle(scope, "Stream Console Output", self.streamSoloOutput, function(newValue)
+								end
+							),
+							labeledToggle(
+								scope,
+								"Stream Playtest Output",
+								"Shows the Output of playtests in your terminal",
+								self.streamSoloOutput,
+								function(newValue)
 									Config.STREAM_SOLO_OUTPUT = newValue
 									self.callbacks.onConfigChanged("STREAM_SOLO_OUTPUT", newValue)
-								end),
-								infoText(scope, "Streams playtest output to the Daemon terminal."),
-								scope:Text {
-									Text = "Settings Scope",
-									TextSize = Theme.TextSize.Small,
-									Color = Theme.Colors.TextDimmed,
-									AutomaticSize = Enum.AutomaticSize.XY,
-								},
-								scope:OptionSelector {
-									Options = { "Global", "Project" },
-									Value = self.settingsScopeValue,
-									Selected = function(option)
-										local scope = option == "Global" and Enums.scope.GLOBAL or Enums.scope.PROJECT
-										self.callbacks.onSettingsScopeChanged(scope)
-									end,
-								},
+								end
+							),
+							labeledToggle(
+								scope,
+								"Open on Startup",
+								"Opens this window when you open a Place",
+								self.autoOpenModal,
+								function(newValue)
+									Config.AUTO_OPEN_MODAL = newValue
+									self.callbacks.onConfigChanged("AUTO_OPEN_MODAL", newValue)
+								end
+							),
+							settingsGroup(scope, "Notifications", {
+								labeledToggle(
+									scope,
+									"Notifications",
+									"Tells you when Azul connects, disconnects, or has a problem",
+									self.notifications,
+									function(newValue)
+										Config.NOTIFICATIONS = newValue
+										self.callbacks.onConfigChanged("NOTIFICATIONS", newValue)
+									end
+								),
+								labeledToggle(
+									scope,
+									"Notification Sounds",
+									"Plays a sound with each notification",
+									self.notificationSounds,
+									function(newValue)
+										Config.NOTIFICATION_SOUNDS = newValue
+										self.callbacks.onConfigChanged("NOTIFICATION_SOUNDS", newValue)
+									end
+								),
+								labeledToggle(
+									scope,
+									"Sync Reminders",
+									"Offers to connect when you open a Place you've synced before",
+									self.syncReminders,
+									function(newValue)
+										Config.SYNC_REMINDERS = newValue
+										self.callbacks.onConfigChanged("SYNC_REMINDERS", newValue)
+									end
+								),
 							}),
-							section(scope, "Connection", {
-								labeledInput(scope, "WebSocket URL", self.wsUrlRef, {
+							settingsGroup(scope, "Advanced", {
+								scope:Container {
+									Size = UDim2.fromScale(1, 0),
+									[Children] = {
+										scope:List { Spacing = 4 },
+										scope:TextButton {
+											Text = "Resync Place",
+											Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium),
+											Activated = function() self.callbacks.onSourcemapReload() end,
+										},
+										infoText(
+											scope,
+											"Sends everything from Studio again. Use it if your files or sourcemap look out of date."
+										),
+									},
+								},
+								labeledToggle(
+									scope,
+									"Debug Mode",
+									"Prints extra details to the Output, for bug reports",
+									self.debugMode,
+									function(newValue)
+										Config.DEBUG_MODE = newValue
+										if self.callbacks.onDebugModeChanged then
+											self.callbacks.onDebugModeChanged(newValue)
+										end
+									end
+								),
+								labeledToggle(
+									scope,
+									"Silent Mode",
+									"Prints only warnings and errors to the Output",
+									self.silentMode,
+									function(newValue)
+										Config.SILENT_MODE = newValue
+										if self.callbacks.onSilentModeChanged then
+											self.callbacks.onSilentModeChanged(newValue)
+										end
+									end
+								),
+								labeledInput(scope, "Default Address", self.defaultAddressRef, {
+									Description = "Used by Places without their own address",
 									Text = Config.WS_URL,
 									Finished = function(text)
 										if text == "" then return end
 										self.callbacks.onConfigChanged("WS_URL", text)
+										self.callbacks.onAddressRefresh()
 									end,
 								}),
-								labeledSlider(scope, "Heartbeat Interval (seconds)", {
+								labeledSlider(scope, "Check Connection Every (seconds)", {
 									Value = self.heartbeat,
 									Min = 5,
 									Max = 120,
@@ -435,7 +720,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 										self.callbacks.onConfigChanged("HEARTBEAT_INTERVAL", value)
 									end,
 								}),
-								labeledInput(scope, "Batch Idle Window (seconds)", self.batchIdleRef, {
+								labeledInput(scope, "Wait Before Sending Changes (seconds)", self.batchIdleRef, {
 									Text = tostring(Config.BATCH_IDLE_WINDOW),
 									Finished = function(text)
 										if text == "" then return end
@@ -445,7 +730,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 										)
 									end,
 								}),
-								labeledInput(scope, "Script Change Debounce (seconds)", self.scriptDebounceRef, {
+								labeledInput(scope, "Wait After You Stop Typing (seconds)", self.scriptDebounceRef, {
 									Text = tostring(Config.SCRIPT_CHANGE_DEBOUNCE),
 									Finished = function(text)
 										if text == "" then return end
@@ -457,15 +742,13 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 										)
 									end,
 								}),
-							}),
-							section(scope, "Auto Connect", {
-								labeledSlider(scope, "Maximum Handshake Attempts", {
+								labeledSlider(scope, "Tries per Connection", {
 									Value = self.maxHandshakes,
 									Min = 1,
 									Max = 10,
 									Changed = function(value) self.callbacks.onConfigChanged("MAX_HANDSHAKES", value) end,
 								}),
-								labeledSlider(scope, "Maximum Reconnection Attempts", {
+								labeledSlider(scope, "Auto Connect Tries", {
 									Value = self.maxReconnections,
 									Min = 0,
 									Max = 10,
@@ -477,7 +760,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 										)
 									end,
 								}),
-								labeledSlider(scope, "Reconnection Interval (seconds)", {
+								labeledSlider(scope, "Time Between Auto Connect Tries (seconds)", {
 									Value = self.reconnectionInterval,
 									Min = 1,
 									Max = 60,
@@ -486,44 +769,10 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 									end,
 								}),
 							}),
-							section(scope, "UI", {
-								labeledToggle(scope, "Notifications", self.notifications, function(newValue)
-									Config.NOTIFICATIONS = newValue
-									self.callbacks.onConfigChanged("NOTIFICATIONS", newValue)
-								end),
-								infoText(scope, "Shows pop-up notifications for important events."),
-								labeledToggle(scope, "Notification Sounds", self.notificationSounds, function(newValue)
-									Config.NOTIFICATION_SOUNDS = newValue
-									self.callbacks.onConfigChanged("NOTIFICATION_SOUNDS", newValue)
-								end),
-								infoText(scope, "Plays a sound when a notification appears."),
-								labeledToggle(scope, "Sync Reminders", self.syncReminders, function(newValue)
-									Config.SYNC_REMINDERS = newValue
-									self.callbacks.onConfigChanged("SYNC_REMINDERS", newValue)
-								end),
-								infoText(scope, "Reminds you to sync when opening a previously synced Place."),
-							}),
-							section(scope, "Tools", {
-								scope:TextButton {
-									Text = "Reload Sourcemap",
-									Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium),
-									Activated = function() self.callbacks.onSourcemapReload() end,
-								},
-								scope:TextButton {
-									Text = "Open Place Configuration",
-									Size = UDim2.new(1, 0, 0, Theme.CompSizeY.Medium),
-									Activated = function() helpers.openPlaceConfig() end,
-								},
-								infoText(
-									scope,
-									"Sync rules, push mappings and other settings shared by everyone who syncs this Place."
-								),
-							}),
 							scope:Text {
 								Text = `Azul Plugin v{AzulService.VERSION}`,
 								TextSize = Theme.TextSize.Small,
 								Color = Theme.Colors.TextDimmed,
-								AutomaticSize = Enum.AutomaticSize.XY,
 							},
 						},
 					},
@@ -539,7 +788,10 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 		SoundParent = widget,
 	}
 
-	scope:Observer(self.isOpen):onChange(function() self.connectButton:SetActive(peek(self.isOpen)) end)
+	scope:Observer(self.isOpen):onChange(function()
+		self.connectButton:SetActive(peek(self.isOpen))
+		if peek(self.isOpen) then self.callbacks.onAddressRefresh() end
+	end)
 
 	self.connectButton:SetActive(peek(self.isOpen))
 
@@ -610,7 +862,7 @@ function UI:OpenFilterMigration(syncSnippet: string, callbacks: FilterMigrationC
 		MinimumSize = Vector2.new(400, 300),
 		Content = {
 			paragraph(
-				"Filters are now part of the place config, so everyone who syncs this Place uses the same ones. Azul won't connect until yours are moved."
+				"Filters are now in the place config, so everyone who syncs this Place uses the same ones. To connect, move yours there first."
 			),
 			paragraph("1. Click the text below and copy it."),
 			scope:Box {
@@ -625,12 +877,12 @@ function UI:OpenFilterMigration(syncSnippet: string, callbacks: FilterMigrationC
 			paragraph("3. Connect again."),
 			infoText(
 				scope,
-				"To use Azul's defaults in this Place instead, add <b>sync = {}</b>. Discarding deletes your old filters for every Place, including ones you haven't moved yet."
+				"To use Azul's defaults in this Place instead, add <b>sync = {}</b>. The delete button removes your old filters for every Place, even ones you haven't moved yet."
 			),
 		},
 		Buttons = {
 			{
-				Text = "Discard for Every Place",
+				Text = "Delete for Every Place",
 				Activated = function()
 					self.closeFilterMigration()
 					callbacks.onDiscard()
@@ -649,7 +901,17 @@ end
 
 function UI:SetSettingsScope(scope)
 	self.settingsScope = scope
-	self.settingsScopeValue:set(if scope == Enums.scope.GLOBAL then "Global" else "Project")
+	self.settingsScopeValue:set(SCOPE_LABELS[scope])
+end
+
+--- Shows the address the plugin connects to, and whether it comes from the place config
+function UI:UpdateAddress(address: string, placePort: number?, isPlaceConfigOverridden: boolean)
+	self.address:set(address)
+	self.placePort:set(placePort)
+	self.isPlaceConfigOverridden:set(isPlaceConfigOverridden)
+
+	local addressInput = peek(self.addressRef)
+	if addressInput and not addressInput:IsFocused() then addressInput.Text = address end
 end
 
 function UI:UpdateConfig()
@@ -663,10 +925,10 @@ function UI:UpdateConfig()
 	self.autoOpenModal:set(Config.AUTO_OPEN_MODAL)
 	self.syncReminders:set(Config.SYNC_REMINDERS)
 	self.streamSoloOutput:set(Config.STREAM_SOLO_OUTPUT)
-	self.settingsScopeValue:set(if self.settingsScope == Enums.scope.GLOBAL then "Global" else "Project")
+	self.settingsScopeValue:set(SCOPE_LABELS[self.settingsScope])
 
-	local wsUrlInput = peek(self.wsUrlRef)
-	if wsUrlInput then wsUrlInput.Text = Config.WS_URL end
+	local defaultAddressInput = peek(self.defaultAddressRef)
+	if defaultAddressInput then defaultAddressInput.Text = Config.WS_URL end
 
 	self.heartbeat:set(Config.HEARTBEAT_INTERVAL)
 
