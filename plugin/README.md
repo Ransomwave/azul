@@ -71,7 +71,7 @@ Roblox is very particular about how plugins are installed. "Getting" the plugin 
 ### Plugin not connecting
 
 - Ensure the daemon is running (run `azul`)
-- Verify firewall isn't blocking port `8080`
+- Verify firewall isn't blocking port `29850`
 
 ### Scripts not syncing
 

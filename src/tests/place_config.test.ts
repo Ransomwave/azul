@@ -11,7 +11,7 @@ import {
   readPlaceSettings,
   sanitizePlaceSettings,
 } from "../placeConfig.js";
-import { config } from "../config.js";
+import { config, defaultConfig } from "../config.js";
 import { SyncDaemon } from "../index.js";
 
 function makeProject(files: Record<string, string>): string {
@@ -22,6 +22,16 @@ function makeProject(files: Record<string, string>): string {
     fs.writeFileSync(path.join(configDir, name), source);
   }
   return projectDir;
+}
+
+/** Keeps a spawned CLI away from the user's own config */
+function isolatedConfigEnv(configRoot: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    APPDATA: configRoot,
+    XDG_CONFIG_HOME: configRoot,
+    HOME: configRoot,
+  };
 }
 
 test("parsePlaceSettings reads plain values from the config table only", () => {
@@ -86,13 +96,7 @@ test("the newest place config file is used, under any of its names", () => {
 test("azul config --json prints only JSON, and flags win over the place config", () => {
   const projectDir = makeProject({ "Config.luau": "return { port = 8888 }" });
   const cliPath = path.resolve("dist", "cli.js");
-  // Keeps the test away from the user's own config
-  const env = {
-    ...process.env,
-    APPDATA: projectDir,
-    XDG_CONFIG_HOME: projectDir,
-    HOME: projectDir,
-  };
+  const env = isolatedConfigEnv(projectDir);
   const readJson = (...args: string[]) =>
     JSON.parse(
       execFileSync(
@@ -110,6 +114,34 @@ test("azul config --json prints only JSON, and flags win over the place config",
   const withFlag = readJson("--port", "9000");
   assert.equal(withFlag.port, 9000);
   assert.equal(withFlag.portSource, "flag");
+});
+
+test("a saved port 8080 moves to the new default once", () => {
+  const projectDir = makeProject({});
+  const env = isolatedConfigEnv(projectDir);
+  const runConfig = (...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [path.resolve("dist", "cli.js"), "config", "--debug", ...args],
+      { cwd: projectDir, env, encoding: "utf8", stdio: "pipe" },
+    ).trim();
+  const readPort = () => JSON.parse(runConfig("--json")).port;
+
+  const configPath = runConfig("--path");
+  const saveConfig = (settings: object) =>
+    fs.writeFileSync(configPath, JSON.stringify(settings));
+  const newInstall = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  assert.equal(newInstall.port, defaultConfig.port);
+
+  saveConfig({ port: 8080 });
+  assert.equal(readPort(), defaultConfig.port);
+
+  const updated = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  saveConfig({ ...updated, port: 8080 });
+  assert.equal(readPort(), 8080);
+
+  saveConfig({ port: 9000 });
+  assert.equal(readPort(), 9000);
 });
 
 test("the daemon applies the place config from Studio and reverts it on disconnect", async () => {

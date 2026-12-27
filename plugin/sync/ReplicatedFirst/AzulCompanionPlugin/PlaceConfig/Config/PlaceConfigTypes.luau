@@ -34,7 +34,7 @@ export type SyncRules = {
 }
 
 export type Config = {
-	-- The Daemon also reads these four from the synced file before Studio connects, so write them as plain values (i.e. `port = 8080`)
+	-- The Daemon also reads these four from the synced file before Studio connects, so write them as plain values (i.e. `port = 8888`)
 
 	--- Port of the Daemon for this place. `azul --port` overrides it.
 	port: number?,

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+**The default port is now `29850` instead of `8080`**, which many other tools use. If your settings still have `8080`, the Daemon and the plugin each move to the new port once, so update both. Other ports, `--port` and ports set in a place config stay the same. To keep `8080`, set it again in both, or add `port = 8080` to the place config.
+
 ### Daemon
 
 - New: The place config (`ServerStorage.Azul.Config`) can now set `port`, `scriptExtension`, `suffixModuleScripts` and `rewriteSelfRequires`, so everyone who syncs a place uses the same ones. It overrides your user config, and flags like `--port` override both.

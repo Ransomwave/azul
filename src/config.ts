@@ -59,10 +59,15 @@ export interface AzulConfig {
 
   /** Check for Daemon updates? (Uses NPM API) */
   checkForUpdates: boolean;
+
+  /** Version of the user config's format. Files from before 3.0 don't have one. */
+  configVersion: number;
 }
 
+const DEFAULT_PORT_BEFORE_3_0 = 8080;
+
 export const defaultConfig: Readonly<AzulConfig> = {
-  port: 8080,
+  port: 29850,
   debugMode: false,
   syncDir: "./sync",
   sourcemapPath: "./sourcemap.json",
@@ -77,6 +82,7 @@ export const defaultConfig: Readonly<AzulConfig> = {
     pollInterval: 200,
   },
   checkForUpdates: true,
+  configVersion: 1,
 };
 
 export const config: AzulConfig = { ...defaultConfig };
@@ -103,6 +109,7 @@ export function initializeConfig(): void {
     return;
   }
 
+  moveDefaultPort(userConfig, configPath);
   addMissingFields(userConfig);
 
   Object.assign(config, userConfig);
@@ -135,6 +142,21 @@ function ensureUserConfigExists(configPath: string): void {
   } catch (error) {
     log.warn("Failed to initialize Azul user config file:", error);
   }
+}
+
+/** Moves a config from before 3.0 to the new default port, since those files always store the port. */
+function moveDefaultPort(
+  userConfig: Partial<AzulConfig>,
+  configPath: string,
+): void {
+  const isOldFormat = userConfig.configVersion === undefined;
+  if (!isOldFormat || userConfig.port !== DEFAULT_PORT_BEFORE_3_0) return;
+
+  userConfig.port = defaultConfig.port;
+  // Not logged to stdout, which `azul config --json` keeps for its output
+  console.error(
+    `Azul's default port is now ${defaultConfig.port} instead of ${DEFAULT_PORT_BEFORE_3_0}, and your config was updated. Update the Studio plugin too if it can't connect. To go back, set "port" to ${DEFAULT_PORT_BEFORE_3_0} in ${configPath} and in the plugin.`,
+  );
 }
 
 function addMissingFields(target: Partial<AzulConfig>): void {
@@ -220,6 +242,10 @@ function sanitizeConfig(input: Record<string, unknown>): Partial<AzulConfig> {
 
   if (typeof input.checkForUpdates === "boolean") {
     sanitized.checkForUpdates = input.checkForUpdates;
+  }
+
+  if (isPositiveInteger(input.configVersion)) {
+    sanitized.configVersion = input.configVersion;
   }
 
   return sanitized;

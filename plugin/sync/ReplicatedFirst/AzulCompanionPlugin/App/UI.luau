@@ -423,7 +423,7 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 	self.streamSoloOutput = scope:Value(Config.STREAM_SOLO_OUTPUT)
 	self.settingsScopeValue = scope:Value(SCOPE_LABELS[settingsScope])
 
-	self.address = scope:Value(Config.WS_URL)
+	self.address = scope:Value(Config.DEFAULT_ADDRESS)
 	self.addressRef = scope:Value(nil)
 	self.placePort = scope:Value(nil)
 	self.isPlaceConfigOverridden = scope:Value(false)
@@ -704,10 +704,10 @@ function UI.new(plugin, callbacks, settingsScope, helpers): AzulUI
 								),
 								labeledInput(scope, "Default Address", self.defaultAddressRef, {
 									Description = "Used by Places without their own address",
-									Text = Config.WS_URL,
+									Text = Config.DEFAULT_ADDRESS,
 									Finished = function(text)
 										if text == "" then return end
-										self.callbacks.onConfigChanged("WS_URL", text)
+										self.callbacks.onConfigChanged("DEFAULT_ADDRESS", text)
 										self.callbacks.onAddressRefresh()
 									end,
 								}),
@@ -928,7 +928,7 @@ function UI:UpdateConfig()
 	self.settingsScopeValue:set(SCOPE_LABELS[self.settingsScope])
 
 	local defaultAddressInput = peek(self.defaultAddressRef)
-	if defaultAddressInput then defaultAddressInput.Text = Config.WS_URL end
+	if defaultAddressInput then defaultAddressInput.Text = Config.DEFAULT_ADDRESS end
 
 	self.heartbeat:set(Config.HEARTBEAT_INTERVAL)
 

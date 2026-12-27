@@ -128,7 +128,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 
 	self.syncEnabled = false
 	self.wsClient = nil
-	self.wsUrl = config.WS_URL
+	self.wsUrl = config.DEFAULT_ADDRESS
 	self.trackedInstances = {}
 	self.guidMap = {}
 	self.usedGuids = {}
@@ -1065,7 +1065,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 	--- Returns the address to connect to, and whether it's the user's own instead of the one from the place config
 	local function resolveAddress(): (string, boolean)
 		local placeAddress = self.settingsStore:getPlaceAddress()
-		local address = if placeAddress then placeAddress.address else self.config.WS_URL
+		local address = if placeAddress then placeAddress.address else self.config.DEFAULT_ADDRESS
 		if not placePort then return address, false end
 		if placeAddress and placeAddress.overridesPlaceConfig then return address, true end
 		return WebSocketClient.withPort(address, placePort), false
@@ -1219,7 +1219,7 @@ function SyncSession.new(plugin: Plugin, settingsStore: SettingsStore.SettingsSt
 			if not self._suppressAutoConnectLogs then
 				warn("[Azul]: Failed to connect to daemon")
 				self:notify(
-					`Couldn't find Azul at {self.wsUrl}. Run azul in your project's folder, then connect again.`,
+					`Couldn't find Azul at {self.wsUrl}. Run azul in your project's folder, then connect again. If it's already running, check its version and port.`,
 					10
 				)
 			end
