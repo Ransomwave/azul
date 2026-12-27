@@ -8,7 +8,7 @@ import { compareCodePoints } from "../util/compare.js";
 /**
  * Rojo-compatible sourcemap tree structure
  */
-interface SourcemapNode {
+export interface SourcemapNode {
   name: string;
   className: string;
   guid?: string;
@@ -16,11 +16,11 @@ interface SourcemapNode {
   children?: SourcemapNode[];
 }
 
-interface SourcemapRoot {
+export interface SourcemapRoot {
   name: string;
   className: string;
   children: SourcemapNode[];
-  _azul?: Record<string, unknown>;
+  _azul?: { placeId?: number } & Record<string, unknown>;
 }
 
 /**

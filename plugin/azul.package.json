@@ -1,4 +1,4 @@
 {
-  "packageRoot": "./sync/ReplicatedFirst/AzulCompanionPlugin.server.luau",
+  "packageRoot": "./sync/ReplicatedFirst/AzulCompanionPlugin.plugin.luau",
   "fromSourcemap": "./plugin.sourcemap.json"
 }

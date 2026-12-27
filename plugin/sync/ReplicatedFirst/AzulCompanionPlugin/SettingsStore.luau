@@ -40,10 +40,14 @@ export type SettingsStore = {
 	getLastSynced: (self: SettingsStore) -> number?,
 	markPlaceSynced: (self: SettingsStore) -> (),
 	forgetPlace: (self: SettingsStore) -> (),
+	getDaemonUrl: (self: SettingsStore) -> string?,
+	setDaemonUrl: (self: SettingsStore, url: string) -> (),
 }
 
 -- Plugin setting holding `{ [placeId]: os.time() of the last successful sync }`
 local SYNCED_PLACES_KEY = "AZUL_SYNCED_PLACES"
+-- Plugin setting holding `{ [placeId]: URL of the Daemon it last connected to }`
+local DAEMON_URLS_KEY = "AZUL_DAEMON_URLS"
 
 --[=[
 	Constructor for SettingsStore.
@@ -221,6 +225,20 @@ function SettingsStore:markPlaceSynced()
 	local places = getSyncedPlaces(self.plugin)
 	places[tostring(game.PlaceId)] = os.time()
 	self.plugin:SetSetting(SYNCED_PLACES_KEY, places)
+end
+
+--- Returns the URL of the Daemon that this Place last connected to, or nil if it never did.
+function SettingsStore:getDaemonUrl(): string?
+	local urls = self.plugin:GetSetting(DAEMON_URLS_KEY)
+	return if type(urls) == "table" then urls[tostring(game.PlaceId)] else nil
+end
+
+--- Stores the URL of the Daemon for playtests, whose clients can't read the place config.
+function SettingsStore:setDaemonUrl(url: string)
+	local urls = self.plugin:GetSetting(DAEMON_URLS_KEY)
+	if type(urls) ~= "table" then urls = {} end
+	urls[tostring(game.PlaceId)] = url
+	self.plugin:SetSetting(DAEMON_URLS_KEY, urls)
 end
 
 --- Removes this Place from the synced places, so it no longer gets sync reminders.

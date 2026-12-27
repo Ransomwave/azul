@@ -981,6 +981,34 @@
           ]
         }
       ]
+    },
+    {
+      "name": "ServerStorage",
+      "className": "ServerStorage",
+      "children": [
+        {
+          "name": "Azul",
+          "className": "Folder",
+          "children": [
+            {
+              "name": "Config",
+              "className": "ModuleScript",
+              "filePaths": [
+                "sync/ServerStorage/Azul/Config.luau"
+              ],
+              "children": [
+                {
+                  "name": "PlaceConfigTypes",
+                  "className": "ModuleScript",
+                  "filePaths": [
+                    "sync/ServerStorage/Azul/Config/PlaceConfigTypes.luau"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "_azul": {

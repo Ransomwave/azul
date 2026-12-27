@@ -741,11 +741,8 @@ function AzulService.toDaemonConfig(data: { [string]: any }): { [string]: any }
 		end
 	end
 
-	return {
+	local daemonConfig: { [string]: any } = {
 		mappings = mappings,
-		port = data.port,
-		debugMode = data.debugMode,
-		deleteOrphansOnConnect = data.deleteOrphansOnConnect,
 		packOnExit = if type(data.packOnExit) == "table"
 			then {
 				enabled = data.packOnExit.enabled == true,
@@ -756,6 +753,10 @@ function AzulService.toDaemonConfig(data: { [string]: any }): { [string]: any }
 			}
 			else nil,
 	}
+	for _, key in PlaceConfig.DAEMON_SETTINGS do
+		daemonConfig[key] = data[key]
+	end
+	return daemonConfig
 end
 
 return AzulService

@@ -35,6 +35,12 @@ export type WebSocketClient = typeof(setmetatable({} :: PrivateWebSocketClient, 
 --- Prefixes `ws://` when the URL has no scheme.
 function WebSocketClient.normalizeUrl(url: string): string return if url:find("://", 1, true) then url else `ws://{url}` end
 
+--- Replaces the port of a URL, or adds it if there's none.
+function WebSocketClient.withPort(url: string, port: number): string
+	local scheme, host, path = WebSocketClient.normalizeUrl(url):match("^(.-://)([^/]*)(.*)$")
+	return `{scheme}{(host :: string):gsub(":%d+$", "")}:{port}{path}`
+end
+
 function WebSocketClient.new(url: string, config: WebSocketConfig?)
 	local self = setmetatable({} :: PrivateWebSocketClient, WebSocketClient)
 	self.url = WebSocketClient.normalizeUrl(url)

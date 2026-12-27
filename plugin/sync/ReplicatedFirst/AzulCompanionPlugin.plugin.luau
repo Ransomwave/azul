@@ -25,7 +25,7 @@ local settingsStore = SettingsStore.new(plugin, Config, Enums.scope, {
 -- Playtest DataModels only relay output; syncing stays in the edit DataModel
 if RunService:IsRunning() then
 	const OutputRelay = require("@self/OutputRelay")
-	if Config.STREAM_SOLO_OUTPUT then OutputRelay.start(Config.WS_URL) end
+	if Config.STREAM_SOLO_OUTPUT then OutputRelay.start(settingsStore:getDaemonUrl() or Config.WS_URL) end
 	return
 end
 
@@ -44,10 +44,10 @@ const uiCallbacks: azulApp.CallbackFunctions = {
 		-- If the auto-connect runner is active, stop it while user triggers manual start.
 		session:stopAutoConnect()
 
-		session:startSync()
+		local canConnect = session:startSync()
 
 		-- If Auto Connect still requested, restart the auto-connect runner to monitor
-		if Config.AUTO_CONNECT then session:startAutoConnect() end
+		if canConnect and Config.AUTO_CONNECT then session:startAutoConnect() end
 	end,
 
 	onStopSync = function() session:requestDisconnect() end,

@@ -1986,6 +1986,85 @@ test("live sync stamps _azul.placeId on the sourcemap and clears it for unsaved 
   }
 });
 
+test("live sync refuses another place before touching files, unless allowed", async () => {
+  const tmp = makeTempDir();
+  const previousConfig = { ...config };
+  const syncDir = path.join(tmp, "sync");
+  const scriptPath = path.join(syncDir, "ReplicatedStorage", "Mine.luau");
+  const daemons: SyncDaemon[] = [];
+
+  const makeSnapshot = (placeId: number, scriptName: string) => ({
+    type: "fullSnapshot",
+    placeId,
+    data: [
+      {
+        guid: "rs",
+        className: "ReplicatedStorage",
+        name: "ReplicatedStorage",
+        path: ["ReplicatedStorage"],
+        parentGuid: "root",
+      },
+      {
+        guid: scriptName,
+        className: "ModuleScript",
+        name: scriptName,
+        path: ["ReplicatedStorage", scriptName],
+        parentGuid: "rs",
+        source: "return 1",
+      },
+    ],
+  });
+  const startDaemon = (options = {}) => {
+    const daemon = new SyncDaemon(options);
+    const rejections: string[] = [];
+    (daemon as any).ipc.send = () => true;
+    (daemon as any).ipc.rejectClient = (reason: string) =>
+      rejections.push(reason);
+    daemons.push(daemon);
+    const connect = (placeId: number, scriptName: string) =>
+      (daemon as any).handleStudioMessage(makeSnapshot(placeId, scriptName));
+    return { connect, rejections };
+  };
+
+  try {
+    config.syncDir = syncDir;
+    config.sourcemapPath = path.join(tmp, "sourcemap.json");
+    config.port = 0;
+    config.deleteOrphansOnConnect = true;
+
+    const first = startDaemon();
+    first.connect(111, "Mine");
+    first.connect(111, "Mine");
+    assert.deepEqual(first.rejections, []);
+
+    const second = startDaemon();
+    second.connect(222, "Other");
+    second.connect(0, "Other");
+    assert.equal(second.rejections.length, 2);
+    assert.match(second.rejections[0], /place 111, but place 222/);
+    assert.ok(fs.existsSync(scriptPath));
+    assert.equal(readSourcemap()._azul.placeId, 111);
+
+    // The sourcemap describes another sync directory, so nothing here belongs to place 111
+    config.syncDir = path.join(tmp, "other");
+    const otherDir = startDaemon();
+    otherDir.connect(333, "Other");
+    assert.deepEqual(otherDir.rejections, []);
+
+    config.syncDir = syncDir;
+    startDaemon().connect(111, "Mine");
+    const allowed = startDaemon({ allowPlaceChange: true });
+    allowed.connect(222, "Other");
+    assert.deepEqual(allowed.rejections, []);
+    assert.ok(!fs.existsSync(scriptPath));
+    assert.equal(readSourcemap()._azul.placeId, 222);
+  } finally {
+    for (const daemon of daemons) await daemon.stop();
+    Object.assign(config, previousConfig);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("a burst of Studio changes produces one sourcemap write and one directory cleanup, and identical regens skip the write", async () => {
   const tmp = makeTempDir();
   const prevSyncDir = config.syncDir;

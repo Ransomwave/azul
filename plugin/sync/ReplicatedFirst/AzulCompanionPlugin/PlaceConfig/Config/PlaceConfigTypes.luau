@@ -34,6 +34,17 @@ export type SyncRules = {
 }
 
 export type Config = {
+	-- The Daemon also reads these four from the synced file before Studio connects, so write them as plain values (i.e. `port = 8080`)
+
+	--- Port of the Daemon for this place. `azul --port` overrides it.
+	port: number?,
+	--- File extension of synced scripts. Changing it renames their files the next time the plugin connects.
+	scriptExtension: (".luau" | ".lua")?,
+	--- Writes ModuleScripts as `Name.module.luau`. Changing it renames their files the next time the plugin connects.
+	suffixModuleScripts: boolean?,
+	--- Rewrites `@self` requires as `./ModuleName` in builds and pushes
+	rewriteSelfRequires: boolean?,
+
 	--- Changes apply the next time the plugin connects
 	sync: SyncRules?,
 	pushMappings: { PushMapping }?,

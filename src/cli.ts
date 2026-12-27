@@ -4,6 +4,12 @@ import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { SyncDaemon } from "./index.js"; // or refactor to export the class
 import { config, getUserConfigPath, initializeConfig } from "./config.js";
+import {
+  applyPlaceSettings,
+  findPlaceConfigFiles,
+  readPlaceSettings,
+  type PlaceSettings,
+} from "./placeConfig.js";
 import { log } from "./util/log.js";
 import { BuildCommand } from "./build.js";
 import { PushCommand, parseDestination } from "./push.js";
@@ -32,6 +38,7 @@ type GlobalOptions = {
   warn: boolean;
   syncDir?: string;
   port?: number;
+  allowPlaceChange?: boolean;
 };
 
 type SourceOptions = {
@@ -57,6 +64,12 @@ type PackOptions = GlobalOptions & {
   rojoOutput?: string;
 };
 
+type ConfigOptions = GlobalOptions & {
+  place?: boolean;
+  path?: boolean;
+  json?: boolean;
+};
+
 type OpenStudioOptions = {
   fromSourcemap?: string;
   placeId?: number;
@@ -66,10 +79,15 @@ const MAX_PORT = 65535;
 
 const versionCurrent = getCurrentVersion();
 
+// Tooling reads the output of `azul config --json` and `--path` from stdout, so logs go to stderr
+const isReadByTooling =
+  process.argv.includes("--json") || process.argv.includes("--path");
+if (isReadByTooling) console.log = console.error;
+
 initializeConfig();
 log.debug(`Loaded user config from: ${getUserConfigPath()}`);
 
-if (config.checkForUpdates) {
+if (config.checkForUpdates && !isReadByTooling) {
   await checkForUpdates(versionCurrent);
 }
 
@@ -84,6 +102,10 @@ const program = new Command("azul")
     "--port <number>",
     "Studio connection port",
     parseNumberInRange(1, MAX_PORT),
+  )
+  .option(
+    "--allow-place-change",
+    "Live sync a different place than last time, replacing the synced files",
   )
   .configureHelp({ showGlobalOptions: true })
   .configureOutput({
@@ -152,8 +174,12 @@ program
 program
   .command("config")
   .description("Open the Azul config file in your default editor")
+  .option("--place", "Use the config of the synced place instead of yours")
   .option("--path", "Print config file path")
-  .action((options: { path?: boolean }) => runConfig(options.path));
+  .option("--json", "Print the settings in effect for this project as JSON")
+  .action((_options, command: Command) =>
+    runConfig(command.optsWithGlobals<ConfigOptions>()),
+  );
 
 program
   .command("open-studio")
@@ -193,22 +219,60 @@ function parseNumberInRange(
   };
 }
 
-async function runConfig(printPath = false): Promise<void> {
-  const userConfigPath = getUserConfigPath();
+async function runConfig(options: ConfigOptions): Promise<void> {
+  const syncDir = resolve(options.syncDir ?? config.syncDir);
 
-  if (printPath) {
-    console.log(userConfigPath);
-    process.exit(0);
+  if (options.json) {
+    printConfigJson(syncDir, options.port);
+    return;
+  }
+
+  const configPath = options.place
+    ? findPlaceConfigFiles(syncDir)[0]
+    : getUserConfigPath();
+
+  if (!configPath) {
+    log.error(
+      `No place config in ${syncDir}. Open it in Studio from the Azul plugin, then connect once to sync it.`,
+    );
+    process.exit(1);
+  }
+
+  if (options.path) {
+    process.stdout.write(`${configPath}\n`);
+    return;
   }
 
   try {
-    await openWithDefaultApp(userConfigPath);
-    log.info(`Opened Azul config: ${userConfigPath}`);
+    await openWithDefaultApp(configPath);
+    log.info(`Opened Azul config: ${configPath}`);
   } catch (error) {
     throw new Error(`Failed to open config file: ${error}`);
   }
 
+  if (options.place) {
+    log.info(
+      "Edit it while Studio is connected, since connecting replaces it with the one in Studio.",
+    );
+  }
+
   process.exit(0);
+}
+
+function printConfigJson(syncDir: string, portFlag?: number): void {
+  const { port: placePort } = readPlaceSettings(syncDir);
+
+  let portSource = "userConfig";
+  if (placePort) portSource = "placeConfig";
+  if (portFlag) portSource = "flag";
+
+  const settings = {
+    port: portFlag ?? placePort ?? config.port,
+    portSource,
+    syncDir,
+    placeConfigPath: findPlaceConfigFiles(syncDir)[0] ?? null,
+  };
+  process.stdout.write(`${JSON.stringify(settings, null, 2)}\n`);
 }
 
 async function runOpenStudio(options: OpenStudioOptions): Promise<void> {
@@ -222,8 +286,13 @@ async function runOpenStudio(options: OpenStudioOptions): Promise<void> {
   process.exit(0);
 }
 
-/** Shared setup for commands that work on the local project. */
-async function startProjectCommand(options: GlobalOptions): Promise<void> {
+/**
+ * Shared setup for commands that work on the local project.
+ * @returns The settings of the local place config. Only the port is applied, since live sync and packs get the rest from Studio.
+ */
+async function startProjectCommand(
+  options: GlobalOptions,
+): Promise<PlaceSettings> {
   const currentPath = process.cwd();
   const syncDir = options.syncDir ?? config.syncDir;
   if (options.warn && isInsideSyncDir(currentPath, syncDir)) {
@@ -243,14 +312,20 @@ async function startProjectCommand(options: GlobalOptions): Promise<void> {
   log.info(`Running azul from: ${currentPath}`);
 
   if (options.syncDir) config.syncDir = resolve(options.syncDir);
-  if (options.port) config.port = options.port;
+
+  const placeSettings = readPlaceSettings(config.syncDir);
+  config.port = options.port ?? placeSettings.port ?? config.port;
+
   if (options.debug) config.debugMode = true;
 
   log.debug(`Debug mode is on!`);
+
+  return placeSettings;
 }
 
 async function runBuild(options: BuildOptions): Promise<void> {
-  await startProjectCommand(options);
+  const placeSettings = await startProjectCommand(options);
+  applyPlaceSettings(placeSettings);
 
   if (!options.rojo && hasUserRojoProject()) {
     log.warn(
@@ -337,7 +412,8 @@ async function runBuild(options: BuildOptions): Promise<void> {
 
 async function runPush(options: PushOptions, sources: string[]): Promise<void> {
   const [source, ...additionalSources] = sources;
-  await startProjectCommand(options);
+  const placeSettings = await startProjectCommand(options);
+  applyPlaceSettings(placeSettings);
 
   const usePlaceConfig = options.placeConfig;
 
@@ -547,7 +623,9 @@ async function runPack(options: PackOptions): Promise<void> {
 async function runDaemon(options: GlobalOptions): Promise<void> {
   await startProjectCommand(options);
 
-  const liveDaemon = new SyncDaemon();
+  const liveDaemon = new SyncDaemon({
+    allowPlaceChange: options.allowPlaceChange,
+  });
   liveDaemon.start();
 
   let liveDaemonStopping = false;

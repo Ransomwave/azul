@@ -2,6 +2,8 @@
  * Types for communication protocol between Studio and Daemon
  */
 
+import type { PlaceSettings } from "../placeConfig.js";
+
 export type InstanceClassName =
   | "Script"
   | "LocalScript"
@@ -128,6 +130,7 @@ export type DaemonMessage =
   | DaemonDisconnectMessage
   | DaemonBusyMessage
   | ErrorMessage
+  | ConnectionRejectedMessage
   | BuildSnapshotMessage
   | RequestPushConfigMessage
   | PushSnapshotMessage
@@ -193,6 +196,12 @@ export interface DaemonBusyMessage {
   type: "daemonBusy";
 }
 
+/** Sent to a Studio client whose place can't sync with this project. The connection closes right after. */
+export interface ConnectionRejectedMessage {
+  type: "connectionRejected";
+  message: string;
+}
+
 export interface ErrorMessage {
   type: "error";
   message: string;
@@ -219,9 +228,8 @@ export interface PushSnapshotMapping {
   instances: InstanceData[];
 }
 
-export interface PushConfig {
+export interface PushConfig extends PlaceSettings {
   mappings: PushConfigMapping[];
-  port?: number;
   debugMode?: boolean;
   deleteOrphansOnConnect?: boolean;
   packOnExit?: PackOnExitConfig;
